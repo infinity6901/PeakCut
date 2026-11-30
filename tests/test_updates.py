@@ -3,7 +3,8 @@ so nothing leaves this machine), and only the owner is told."""
 import json, os, sys, tempfile
 from pathlib import Path
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-upd-")
-os.environ.update(PEAKCUT_UPDATE_CHECK="1", DATABASE_URL="", PEAKCUT_ACCOUNTS="0", PEAKCUT_PUBLIC_URL="http://127.0.0.1:8765", PEAKCUT_AI_KEY="", PEAKCUT_AI_MODELS="")
+# run as a fork: it follows its own repository and also watches the original (the default install is checked below)
+os.environ.update(PEAKCUT_UPDATE_REPO="infinity6901/PeakCut", PEAKCUT_UPDATE_BRANCH="peakcut-improvements", PEAKCUT_UPDATE_CHECK="1", DATABASE_URL="", PEAKCUT_ACCOUNTS="0", PEAKCUT_PUBLIC_URL="http://127.0.0.1:8765", PEAKCUT_AI_KEY="", PEAKCUT_AI_MODELS="")
 sys.path.insert(0, ".")
 from fastapi.testclient import TestClient
 from studio import config, db, server, updates
@@ -37,15 +38,17 @@ class R:
     def json(self):
         return self._d
 asked = []
-gh = {"top": "", "refs_code": 200, "compare": None}
-def refs(sha):
+gh = {"top": "", "refs_code": 200, "compare": None, "up_top": "", "up_compare": None}
+def refs(sha, branch):
     return (b"001e# service=git-upload-pack\n0000015b" + sha.encode() + b" HEAD\x00multi_ack thin-pack\n003f"
-            + sha.encode() + b" refs/heads/main\n0000")
+            + sha.encode() + b" refs/heads/" + branch.encode() + b"\n0000")
 def fake_get(url, timeout=None, headers=None, params=None):
     asked.append(url)
+    orig = f"/{updates.UPSTREAM}" in url                  # the original project, not this version's own repository
     if url.endswith("/info/refs"):
-        return R(gh["refs_code"], content=refs(gh["top"]) if gh["top"] else b"")
-    return gh["compare"] or R(403, {"message": "rate limit"})
+        sha = gh["up_top"] if orig else gh["top"]
+        return R(gh["refs_code"], content=refs(sha, updates.UPSTREAM_BRANCH if orig else updates.BRANCH) if sha else b"")
+    return (gh["up_compare"] if orig else gh["compare"]) or R(403, {"message": "rate limit"})
 updates.httpx.get = fake_get
 here = updates.RUNNING
 check("the version PeakCut started on is remembered", len(here), 40)
@@ -98,6 +101,38 @@ updates.httpx.get = fake_get
 c = TestClient(server.app, base_url="http://127.0.0.1:8765")
 st = c.get("/api/status").json()
 check("the owner's dashboard gets the notice", (st["update"] or {}).get("behind"), 2)
+# ---- the original project: told about, never installed from
+check("a fork follows the repository it is set to", (updates.REPO, updates.BRANCH), ("infinity6901/PeakCut", "peakcut-improvements"))
+import subprocess
+_clean = {k: v for k, v in os.environ.items() if not k.startswith(("PEAKCUT_UPDATE_", "PEAKCUT_UPSTREAM_"))}
+_def = subprocess.run([sys.executable, "-c", "from studio import updates; print(updates.REPO, updates.BRANCH, updates.WATCH)"],
+                      env=_clean, capture_output=True, text=True).stdout.split()
+check("an ordinary install follows the original project, and has nothing else to watch", _def, ["haziqahmedqasmi/peakcut", "main", "False"])
+check("...and watches the original", (updates.WATCH, updates.UPSTREAM, updates.UPSTREAM_BRANCH), (True, "haziqahmedqasmi/peakcut", "main"))
+asked.clear(); gh.update(top=here, up_top="9" * 40, up_compare=R(200, {"ahead_by": 1, "commits": [
+    {"sha": "9" * 40, "commit": {"message": "README: link to the hosted version (#139)", "committer": {"date": "2026-11-30T10:00:00Z"}}}]}))
+og = updates.check_upstream(force=True)
+check("changes in the original are noticed", (og["behind"], og["latest"], og["notes"][0]["title"], og["repo"]),
+      (1, "9999999", "README: link to the hosted version (#139)", "haziqahmedqasmi/peakcut"))
+check("they are compared with this version's own branch, in the original's repository",
+      [u for u in asked if "api.github.com" in u], [f"https://api.github.com/repos/{updates.UPSTREAM}/compare/infinity6901:peakcut-improvements...main"])
+check("the update notice itself is not touched by it", updates.check(force=True), None)
+asked.clear()
+for _ in range(3):
+    updates.check_upstream(force=True)
+check("the API is asked once per change, not every minute", sum("api.github.com" in u for u in asked), 0)
+st = c.get("/api/status").json()
+check("the owner's dashboard gets it", ((st["upstream"] or {}).get("behind"), st["update"]), (1, None))
+check("the Updates page gets it too", (c.get("/api/update").json()["upstream"] or {}).get("latest"), "9999999")
+gh.update(up_compare=R(200, {"ahead_by": 0, "commits": []}), up_top="8" * 40)
+check("once this version has everything, no notice", updates.check_upstream(force=True), None)
+gh.update(up_compare=None, up_top="7" * 40)
+check("API not answering: the last answer stays, no error", (updates.check_upstream(force=True), updates.latest_upstream()), (None, None))
+updates.httpx.get = boom
+check("offline: no error", updates.check_upstream(force=True), None)
+updates.httpx.get = fake_get
+updates.WATCH = False
+check("PEAKCUT_UPSTREAM_REPO empty: not watched", (updates.check_upstream(force=True), c.get("/api/status").json()["upstream"]), (None, None))
 updates.ON = False
 check("PEAKCUT_UPDATE_CHECK=0: never asks, never tells", (updates.check(force=True), c.get("/api/status").json()["update"]), (None, None))
 
