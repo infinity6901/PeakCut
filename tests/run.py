@@ -121,10 +121,11 @@ def main() -> int:
                 ("models on this machine that think first; downloads retry a locked file", ["tests/test_local_models.py"]),
                 ("clip timestamps stay in order before ffmpeg runs", ["tests/test_clip_timestamps.py"]),
                 ("secrets kept locked in their files", ["tests/test_vault.py"]),
+                ("video cards: tried first, left out when they fail", ["tests/test_encoders.py"]),
+                ("YouTube downloads: JavaScript runtime found and used", ["tests/test_js_runtime.py"]),
                 ("the log: plain, JSON, tracebacks", ["tests/test_logs.py"]),
                 ("Ctrl+C stops PeakCut; a failed clip is written to the log file", ["tests/test_shutdown.py"]),
-                ("posting: side by side, refusals, waiting and trying again", ["tests/test_posting.py"]),
-                ("video cards: tried first, left out when they fail", ["tests/test_encoders.py"])]
+                ("posting: side by side, refusals, waiting and trying again", ["tests/test_posting.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             for attempt in range(ATTEMPTS.get(args[0], 1)):
