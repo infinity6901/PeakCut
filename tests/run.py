@@ -118,7 +118,8 @@ def main() -> int:
                 ("models on this machine that think first; downloads retry a locked file", ["tests/test_local_models.py"]),
                 ("clip timestamps stay in order before ffmpeg runs", ["tests/test_clip_timestamps.py"]),
                 ("secrets kept locked in their files", ["tests/test_vault.py"]),
-                ("the log: plain, JSON, tracebacks", ["tests/test_logs.py"])]
+                ("the log: plain, JSON, tracebacks", ["tests/test_logs.py"]),
+                ("Ctrl+C stops PeakCut; a failed clip is written to the log file", ["tests/test_shutdown.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
