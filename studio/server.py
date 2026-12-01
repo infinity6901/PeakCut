@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from . import admin as admins
 from . import campaigns, discover
 from . import account, load, shortcut, updates
-from . import (accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, jobs, live, logs, media, posting,
+from . import (accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, jobs, live, logs, media, posting,
                profiles, render, safe, templates, transcribe, usage, vault)
 
 from . import tools as _tools  # noqa: E402
@@ -2210,6 +2210,41 @@ def studio_delete(kind: str, name: str):
 def _wm_public() -> dict:
     w = creators.watermark()
     return {"has": bool(w), "pos": w.get("pos", "br"), "size": w.get("size", "s"), "opacity": w.get("opacity", 70)}
+
+
+def _handlemark_public() -> dict:
+    s = handlemark.load()
+    accs = [{"id": a["id"], "platform": a["platform"], "name": a["name"], "label": a.get("label", a["platform"]),
+             "text": s["accounts"].get(a["id"], ""), "shows": handlemark.text_for(a, s)} for a in accounts.list_accounts()]
+    return {**s, "account_list": accs, "max": handlemark.MAX_TEXT}
+
+
+@app.get("/api/watermark-text")
+def handlemark_get():
+    return _handlemark_public()
+
+
+@app.put("/api/watermark-text")
+def handlemark_set(body: dict = Body(...)):
+    new = {}
+    if "enabled" in body:
+        new["enabled"] = bool(body["enabled"])
+    if "text" in body:
+        new["text"] = handlemark.clean_text(body["text"])
+    if "style" in body and body["style"] in handlemark.STYLES:
+        new["style"] = body["style"]
+    if "size" in body and body["size"] in handlemark.SIZES:
+        new["size"] = body["size"]
+    if isinstance(body.get("opacity"), (int, float)) and not isinstance(body["opacity"], bool):
+        new["opacity"] = int(body["opacity"])
+    if isinstance(body.get("platforms"), dict):
+        new["platforms"] = {k: handlemark.clean_text(v) for k, v in body["platforms"].items() if k in handlemark.PLATFORMS}
+    if isinstance(body.get("accounts"), dict):
+        known = {a["id"] for a in accounts.list_accounts()}
+        new["accounts"] = {k: ("off" if v == "off" else handlemark.clean_text(v)) for k, v in body["accounts"].items()
+                           if k in known and isinstance(v, str)}
+    handlemark.save(new)
+    return _handlemark_public()
 
 
 @app.get("/api/watermark")

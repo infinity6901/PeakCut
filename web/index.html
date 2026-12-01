@@ -5525,8 +5525,32 @@ function drawTplTab(body) {
   body.innerHTML = `<section class="set-sec tpl-sec"><div class="tpl-top"><span class="grow"></span><button class="btn sm ghost" data-act="tplvideo">${ic("film")}Preview video</button><button class="btn primary sm" data-act="tplnew">${ic("plus")}New style</button></div>
     ${S.tpl.own.length ? `<h3 class="tpl-h">Yours</h3><div class="tpl-grid">${S.tpl.own.map(tplCard).join("")}</div>` : ""}
     <h3 class="tpl-h">Ready-made</h3><div class="tpl-grid">${S.tpl.builtin.map(tplCard).join("")}</div></section>
-    <section class="set-sec"><div id="wmcard"></div></section>`;
-  drawWatermark();
+    <section class="set-sec"><div id="wmcard"></div></section>
+    <section class="set-sec"><div id="hmcard"></div></section>`;
+  drawWatermark(); drawHandleMark();
+}
+// A line of text (a handle) put on the copy of a clip that is posted, per platform or account. The saved clip is not changed.
+async function drawHandleMark() {
+  const box = $("#hmcard"); if (!box) return;
+  let w; try { w = await api("/api/watermark-text"); } catch { return; }
+  const opt = (list, v) => list.map(([k, l]) => `<option value="${k}"${String(k) === String(v) ? " selected" : ""}>${l}</option>`).join("");
+  box.innerHTML = `<h3 class="tpl-h">Handle on posted clips</h3>
+    <p class="help">A short line, like your @handle, put on the video when it is posted. It is added to the copy that is uploaded; the clip you download is not changed. An account's own text wins, then its platform's, then the account name, then the default below.</p>
+    <label class="st-row"><input type="checkbox" data-hm="enabled"${w.enabled ? " checked" : ""}> Put text on posted clips</label>
+    ${w.enabled ? `<div class="st-row"><label class="f">Default text<input data-hm="text" maxlength="${w.max}" value="${esc(w.text)}" placeholder="@yourname"></label>
+      <label class="f">Place<select data-hm="style">${opt([["low", "Low, above the captions"], ["center", "Middle"], ["drift", "Drifting"]], w.style)}</select></label>
+      <label class="f">Size<select data-hm="size">${opt([["s", "Small"], ["m", "Medium"], ["l", "Large"]], w.size)}</select></label>
+      <label class="f">See-through<select data-hm="opacity">${opt([[100, "None"], [60, "A little"], [35, "A lot"]], [100, 60, 35].reduce((a, b) => Math.abs(b - w.opacity) < Math.abs(a - w.opacity) ? b : a))}</select></label></div>
+      ${["youtube", "instagram", "tiktok"].map(pf => `<div class="st-row"><label class="f" style="min-width:260px">${esc(pf[0].toUpperCase() + pf.slice(1))} text<input data-hmp="${pf}" maxlength="${w.max}" value="${esc(w.platforms[pf] || "")}" placeholder="Same as the default"></label></div>`).join("")}
+      ${w.account_list.length ? `<h4 class="tpl-h">Per account</h4>${w.account_list.map(a => `<div class="st-row"><label class="f" style="min-width:260px">${esc(a.label)}: ${esc(a.name)}<input data-hma="${esc(a.id)}" maxlength="${w.max}" value="${a.text === "off" ? "" : esc(a.text)}" placeholder="${a.text === "off" ? "Off for this account" : "Shows: " + esc(a.shows || "nothing")}"${a.text === "off" ? " disabled" : ""}></label>
+        <label><input type="checkbox" data-hmo="${esc(a.id)}"${a.text === "off" ? " checked" : ""}> None on this account</label></div>`).join("")}` : ""}` : ""}`;
+  const put = async body => { try { await send("/api/watermark-text", body, "PUT"); } catch (err) { toast(err.message, "bad"); } return drawHandleMark(); };
+  box.onchange = e => {
+    const t = e.target;
+    if (t.dataset.hm) return put({[t.dataset.hm]: t.type === "checkbox" ? t.checked : t.dataset.hm === "opacity" ? Number(t.value) : t.value});
+    if (t.dataset.hmp) return put({platforms: Object.fromEntries($$("[data-hmp]", box).map(i => [i.dataset.hmp, i.value]))});
+    if (t.dataset.hma || t.dataset.hmo) return put({accounts: Object.fromEntries($$("[data-hma]", box).map(i => [i.dataset.hma, $(`[data-hmo="${CSS.escape(i.dataset.hma)}"]`, box).checked ? "off" : i.value]))});
+  };
 }
 // A watermark: one picture on every clip that has no campaign logo of its own.
 async function drawWatermark() {
