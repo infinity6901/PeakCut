@@ -127,7 +127,8 @@ def main() -> int:
                 ("Ctrl+C stops PeakCut; a failed clip is written to the log file", ["tests/test_shutdown.py"]),
                 ("posting: side by side, refusals, waiting and trying again", ["tests/test_posting.py"]),
                 ("mark a moment, empty webcam, several AI keys, watermark", ["tests/test_features.py"]),
-                ("Studio: music and pictures on a clip", ["tests/test_studio.py"])]
+                ("Studio: music and pictures on a clip", ["tests/test_studio.py"]),
+                ("Studio on a live clip, made again with and without", ["tests/test_studio_live.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             for attempt in range(ATTEMPTS.get(args[0], 1)):
