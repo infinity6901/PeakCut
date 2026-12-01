@@ -2400,6 +2400,14 @@ def _ai_error(e) -> str:
     return ai.scrub(safe.friendly(e, 300))
 
 
+@app.get("/api/doctor")
+def doctor_get(request: Request):
+    """What this computer has and lacks for PeakCut (studio/doctor.py). Owner or admin only."""
+    _admin(request)
+    from . import doctor
+    return doctor.summary()
+
+
 @app.get("/api/ai")
 def ai_get(request: Request):
     _admin(request)

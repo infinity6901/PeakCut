@@ -1717,6 +1717,7 @@ a.cw-r:hover{background:#EDE3DB}a.cw-r:hover>svg{color:var(--text)}
 .fs-h::after{content:"";position:absolute;left:5px;right:5px;top:22px;bottom:22px;border-left:2px solid #fff9;border-right:2px solid #fff9}
 .fs-h.l{left:var(--s)}.fs-h.r{left:var(--e)}.fs-h:focus-visible{outline:2px solid #fff;outline-offset:1px}
 .pv-pic{position:absolute;height:auto;pointer-events:none;opacity:.95}
+.doc summary{cursor:pointer;display:flex;gap:10px;align-items:center}.doc-row{display:flex;gap:10px;padding:8px 0;border-top:1px solid #8882}.doc-row i svg{width:16px;height:16px}.doc-row.fail i{color:#e5484d}.doc-row.warn i{color:#d9822b}.doc-row.ok i{color:#2fa36b}
 .st-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.st-row label{display:flex;gap:4px;align-items:center;font-size:12px}
 .st-row input[type=number]{width:64px}.st-th{width:34px;height:34px;object-fit:contain;border-radius:6px;background:#8883}
 .st-tl{position:relative;height:28px;border-radius:8px;background:#8881;margin:6px 0;overflow:hidden}.st-tl i{position:absolute;height:6px;border-radius:3px;background:var(--brand);margin-top:3px}
@@ -3560,7 +3561,7 @@ function go(v, tab, fromHistory) {
   if (v === "overview") { view.innerHTML = `<div id="homeLive"></div><div id="homeCamps"></div><div id="ov"></div>`; drawHomeLive(); loadHomeLive(); drawHomeCamps(); if (!S.cp.rows || Date.now() - (S.cp.at || 0) > 600000) loadCampaigns(); }
   else if (v === "library") view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
-  else if (v === "usage") { view.innerHTML = `<div id="aikey"></div><div id="usage"></div>`; drawAiKey(); loadUsage(); }
+  else if (v === "usage") { view.innerHTML = `<div id="doctor"></div><div id="aikey"></div><div id="usage"></div>`; drawDoctor(); drawAiKey(); loadUsage(); }
   else if (v === "styles") view.innerHTML = `<div class="sty-page" id="setbody"><div class="set-load">Loading…</div></div>`;
   else if (v === "discover" && S.dzv === "mine") view.innerHTML = myStreamers();
   else if (v === "discover") { view.innerHTML = discoverPage(); discoverWire(); loadDiscover(); }
@@ -5085,6 +5086,14 @@ document.addEventListener("drop", e => {
 // Three steps: pick the service, paste the key, pick a model. As soon as a key is pasted (or one is already saved),
 // the service is asked which text models that key can use, and the person picks from that list. Typing a model id is
 // only offered when the service gives no list (a custom or local service) or for a model the list doesn't show.
+// The setup check: what this computer has and lacks (studio/doctor.py). Open on its own only when something needs attention.
+async function drawDoctor() {
+  const box = $("#doctor"); if (!box) return;
+  let d; try { d = await api("/api/doctor"); } catch { return; }
+  const mark = {ok: "check", warn: "warn", fail: "warn"};
+  box.innerHTML = `<details class="card doc"${d.fail || d.warn ? " open" : ""}><summary><b>Setup check</b> <span class="pill ${d.fail ? "bad" : d.warn ? "warn" : "ok"}">${d.fail ? d.fail + " to fix" : d.warn ? d.warn + " to look at" : "All good"}</span></summary>
+    ${d.checks.map(c => `<div class="doc-row ${c.level}"><i>${ic(mark[c.level])}</i><div><b>${esc(c.name)}</b>${c.detail ? ` <span class="sub">${esc(c.detail)}</span>` : ""}${c.fix && c.level !== "ok" ? `<p class="help">${esc(c.fix)}</p>` : ""}</div></div>`).join("")}</details>`;
+}
 async function drawAiKey() {
   const box = $("#aikey"); if (!box) return;
   if (!S.status.user?.is_admin) { box.innerHTML = ""; return; }
