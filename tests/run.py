@@ -122,7 +122,8 @@ def main() -> int:
                 ("Studio: music and pictures on a clip", ["tests/test_studio.py"]),
                 ("Studio on a live clip, made again with and without", ["tests/test_studio_live.py"]),
                 ("the setup check", ["tests/test_doctor.py"]),
-                ("chat moods give a clip a heading when the AI gave none", ["tests/test_chatmood.py"])]
+                ("chat moods give a clip a heading when the AI gave none", ["tests/test_chatmood.py"]),
+                ("clip scores on nine parts", ["tests/test_dims.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")

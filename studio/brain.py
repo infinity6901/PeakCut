@@ -11,6 +11,14 @@ from . import ai, config, games, usage, roman
 
 WINDOW_SEC, OVERLAP_SEC = 15 * 60, 60
 
+# What makes a clip worth posting, each marked 0 to 10 next to the one overall score, so a clip can be sorted by what
+# matters to the person (a hook-driven channel, a laugh-driven one) and its weak side is visible.
+DIMS = ("hook", "emotion", "surprise", "humor", "clarity", "payoff", "relatability", "shareability", "replay")
+DIM_HELP = {"hook": "the first seconds make a stranger stay", "emotion": "how strongly it makes you feel something",
+            "surprise": "how unexpected the turn is", "humor": "how funny it is", "clarity": "makes sense with no context",
+            "payoff": "the ending delivers on the setup", "relatability": "a stranger sees themselves in it",
+            "shareability": "someone would send it to a friend", "replay": "worth watching a second time"}
+
 SCHEMA = {
     "type": "ARRAY",
     "items": {
@@ -26,6 +34,7 @@ SCHEMA = {
             "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
             "highlight_words": {"type": "ARRAY", "items": {"type": "STRING"}},
             "reason": {"type": "STRING"},
+            "dims": {"type": "OBJECT", "properties": {d: {"type": "INTEGER"} for d in DIMS}},
         },
         "required": ["start", "end", "score", "hook", "title", "description", "hashtags", "reason"],
     },
@@ -60,6 +69,8 @@ Rules:
 - Do not pick intros, sponsor reads, "like and subscribe", or dead air.
 - Skip weak moments. Fewer strong clips beat many weak ones. Return [] if nothing is worth clipping.
 - score: 0-100, how likely a stranger keeps watching. Be honest; most clips are 50-80.
+- dims: the same clip marked 0 to 10 on each of: hook, emotion, surprise, humor, clarity, payoff, relatability, shareability, replay.
+  Mark each one on its own: a clip can be very clear and not funny at all. Most marks are 3 to 7.
 - hook: the big text shown on the video, at most two short lines. One short, complete sentence of 3 to 7 words
   (never more than 40 characters). It must make a stranger stop scrolling and want to see how it ends: tease the
   moment with curiosity or tension (what's at stake, what's about to go wrong, a question they need answered), be
@@ -180,6 +191,14 @@ def _fmt(lines):
                      for l in lines)
 
 
+def _dims(v) -> dict:
+    """{"dims": {name: 0..10}} for the marks the AI gave, or nothing when it gave none (or nonsense)."""
+    if not isinstance(v, dict):
+        return {}
+    got = {d: max(0, min(10, int(_num(v.get(d))))) for d in DIMS if isinstance(v.get(d), (int, float)) and not isinstance(v.get(d), bool)}
+    return {"dims": got} if len(got) >= 3 else {}
+
+
 def _tidy(c, s, e, game=None):
     """Whatever the AI answered, only this shape ever leaves here: clamped numbers, short link-free text."""
     cat = str(c.get("category", "other")).lower()
@@ -199,6 +218,7 @@ def _tidy(c, s, e, game=None):
         "hashtags": [t for t in tags if t][:8],
         "highlight_words": [roman.to_roman(_text(h, 30)) for h in words][:8],
         "reason": _text(c.get("reason"), 200),
+        **_dims(c.get("dims")),
     }
 
 

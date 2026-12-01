@@ -1717,6 +1717,7 @@ a.cw-r:hover{background:#EDE3DB}a.cw-r:hover>svg{color:var(--text)}
 .fs-h::after{content:"";position:absolute;left:5px;right:5px;top:22px;bottom:22px;border-left:2px solid #fff9;border-right:2px solid #fff9}
 .fs-h.l{left:var(--s)}.fs-h.r{left:var(--e)}.fs-h:focus-visible{outline:2px solid #fff;outline-offset:1px}
 .pv-pic{position:absolute;height:auto;pointer-events:none;opacity:.95}
+.ce3-dims{margin:6px 0}.ce3-dims summary{cursor:pointer;font-size:12.5px;color:var(--dim)}.dm{display:grid;grid-template-columns:96px 1fr 22px;gap:8px;align-items:center;font-size:12px;margin:4px 0}.dm i{height:6px;border-radius:3px;background:#8882;overflow:hidden}.dm b{display:block;height:100%;background:var(--brand)}.dm em{font-style:normal;text-align:right}
 .doc summary{cursor:pointer;display:flex;gap:10px;align-items:center}.doc-row{display:flex;gap:10px;padding:8px 0;border-top:1px solid #8882}.doc-row i svg{width:16px;height:16px}.doc-row.fail i{color:#e5484d}.doc-row.warn i{color:#d9822b}.doc-row.ok i{color:#2fa36b}
 .st-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.st-row label{display:flex;gap:4px;align-items:center;font-size:12px}
 .st-row input[type=number]{width:64px}.st-th{width:34px;height:34px;object-fit:contain;border-radius:6px;background:#8883}
@@ -2349,6 +2350,9 @@ const I = {
  "cal": "<path d=\"M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Z\"/>",
  "cal_f": "<path d=\"M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,48H48V48H72v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24Z\"/>"
 };
+const DIM_NAMES = {hook: "Hook", emotion: "Emotion", surprise: "Surprise", humor: "Humor", clarity: "Clarity", payoff: "Payoff", relatability: "Relatability", shareability: "Shareability", replay: "Replay value"};
+const DIM_TIPS = {hook: "the first seconds make a stranger stay", emotion: "how strongly it makes you feel something", surprise: "how unexpected the turn is", humor: "how funny it is", clarity: "makes sense with no context", payoff: "the ending delivers on the setup", relatability: "a stranger sees themselves in it", shareability: "someone would send it to a friend", replay: "worth watching a second time"};
+const dimsHtml = c => c.dims ? `<details class="ce3-dims"><summary>Why this score</summary>${Object.entries(DIM_NAMES).filter(([k]) => k in c.dims).map(([k, n]) => `<div class="dm" title="${esc(DIM_TIPS[k])}"><span>${n}</span><i><b style="width:${c.dims[k] * 10}%"></b></i><em>${c.dims[k]}</em></div>`).join("")}<p class="help">The AI marks each part 0 to 10. They guide, they do not predict views.</p></details>` : "";
 const ic = n => `<svg viewBox="0 0 256 256" aria-hidden="true">${I[n]}</svg>`;
 const navIc = (n, v) => ic(S.view === v && I[n + "_f"] ? n + "_f" : n);
 const fmt = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); };
@@ -4915,13 +4919,14 @@ function schPick() {      // the filters and the clip grid
   put($("#schfs"), `${crs.length > 1 ? opt("cr", "All streamers", crs.map(c => [c.id, c.name])) : ""}
     ${jobsIn.length > 1 ? opt("job", "All videos", jobsIn.map(j => [j.id, (j.title || j.source?.name || "Video").slice(0, 60)])) : ""}
     ${cps.length ? opt("camp", "Any campaign", [["-", "No campaign"], ...cps.map(c => [c.key, c.name])]) : ""}
-    <select data-sf="sort" aria-label="Sort"><option value="new"${f.sort === "new" ? " selected" : ""}>Newest</option><option value="score"${f.sort === "score" ? " selected" : ""}>Best score</option><option value="fresh"${f.sort === "fresh" ? " selected" : ""}>Not scheduled first</option></select>`);
+    <select data-sf="sort" aria-label="Sort"><option value="new"${f.sort === "new" ? " selected" : ""}>Newest</option><option value="score"${f.sort === "score" ? " selected" : ""}>Best score</option><option value="fresh"${f.sort === "fresh" ? " selected" : ""}>Not scheduled first</option>${Object.entries(DIM_NAMES).map(([k, n]) => `<option value="d:${k}"${f.sort === "d:" + k ? " selected" : ""}>Best ${n.toLowerCase()}</option>`).join("")}</select>`);
   const busy = new Set((schState().data?.posts || []).filter(p => p.status !== "cancelled" && p.status !== "failed").map(p => p.job + "/" + p.clip));
   const q = f.q.trim().toLowerCase();
   let list = all.filter(({j, c, cp}) => (!f.cr || j.creator === f.cr) && (!f.job || j.id === f.job)
     && (!f.camp || (f.camp === "-" ? !cp : cp?.key === f.camp))
     && (!q || `${c.title || ""} ${c.hook || ""} ${j.title || ""} ${S.creators.find(x => x.id === j.creator)?.name || ""}`.toLowerCase().includes(q)));
   if (f.sort === "score") list.sort((x, y) => (y.c.score || 0) - (x.c.score || 0));
+  else if (f.sort?.startsWith("d:")) list.sort((x, y) => (y.c.dims?.[f.sort.slice(2)] ?? -1) - (x.c.dims?.[f.sort.slice(2)] ?? -1));
   if (f.sort === "fresh") list.sort((x, y) => busy.has(x.j.id + "/" + x.c.id) - busy.has(y.j.id + "/" + y.c.id));
   put($("#schpick"), list.length ? list.map(({j, c, cp}) => { const on = a.j === j.id && a.c === c.id, used = busy.has(j.id + "/" + c.id);
     return `<button type="button" class="sch-pc${on ? " on" : ""}" data-act="schpick" data-j="${esc(j.id)}" data-c="${esc(c.id)}">
@@ -6101,6 +6106,7 @@ function drawClipDlg(full) {
         <div class="ce3-f"><label>Title <small id="cdsaved"></small><button type="button" class="btn sm ghost ce3-ai" data-act="writetext">${ic("bolt")}Write again with AI</button></label><input data-tx="title" maxlength="100" value="${esc(c.title)}" placeholder="What the post is called"></div>
         <div class="ce3-f"><label>Caption</label><textarea data-tx="description" rows="3" maxlength="2000" placeholder="Write a caption">${esc(c.description)}</textarea></div>
         <div class="ce3-f"><label>Hashtags</label><input data-tx="hashtags" value="${esc((c.hashtags || []).map(t => "#" + t).join(" "))}" placeholder="#gaming #clips"></div>
+        ${dimsHtml(c)}
         ${["done", "error"].includes(c.status) ? `<div class="ce3-f" id="cdtrim" hidden></div><div class="ce3-f" id="cdstudio"></div>` : ""}
         ${["done", "error"].includes(c.status) ? `<div class="ce3-f"><label>Style</label><div class="ce3-tpl">${tplChip("cd_tpl", tplOf(c.template) ? c.template : "", {made: !tplOf(c.template)})}
           <button class="btn sm primary" data-act="cdremake"${c.status === "error" ? "" : " hidden"}>${ic("scissors")}Make again</button></div>
