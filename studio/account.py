@@ -108,6 +108,16 @@ def clip_title_name(clip: dict, fallback: str = "clip") -> str:
     return "".join(ch if ch.isalnum() or ch in " -_" else "" for ch in text)[:60].strip() or fallback
 
 
+def post_text(clip: dict, limit: int = 2200) -> str:
+    """A clip's title, description and hashtags as plain text for posting by hand ("" if it has none of them)."""
+    tags = " ".join("#" + str(t).lstrip("#") for t in (clip.get("hashtags") or []) if str(t).strip("# "))
+    desc = str(clip.get("description") or "").strip()
+    if tags and tags.lower() in desc.lower():          # the description already ends with them
+        tags = ""
+    parts = [str(clip.get("title") or "").strip(), desc, tags]
+    return "\n\n".join(p for p in parts if p)[:limit]
+
+
 def zip_clips(clip_ids: list, limit_gb: float = 4.0) -> Path:
     """One .zip of finished clips, for downloading many at once. Clips are already compressed, so they are only
     stored, not squeezed again: making the file is as fast as copying."""
@@ -128,7 +138,7 @@ def zip_clips(clip_ids: list, limit_gb: float = 4.0) -> Path:
         while name.lower() in seen:
             name, n = f"{base} ({n}).mp4", n + 1
         seen.add(name.lower())
-        files.append((f, name))
+        files.append((f, name, post_text(clip)))
     if not files:
         raise ValueError("None of those clips are ready to download.")
     tmp = config.user_dir(ctx.uid()) / "tmp"
@@ -138,8 +148,10 @@ def zip_clips(clip_ids: list, limit_gb: float = 4.0) -> Path:
             old.unlink(missing_ok=True)
     out = tmp / f"clips-{int(time.time() * 1000)}.zip"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
-        for f, name in files:
+        for f, name, text in files:
             z.write(f, name)
+            if text:                   # the caption beside the video, to paste where it is posted by hand
+                z.writestr(name[:-4] + ".txt", text)
     return out
 
 
