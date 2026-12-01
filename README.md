@@ -15,6 +15,9 @@ creator's live stream and clip the highlights while the stream is still running.
   and the transcript.
 - **Hand-made live clips.** On a live recording, **Clip last 30s / 60s** and **Mark moment** (a clip from 25 seconds
   before the press to 10 after) start at once, without waiting for the AI.
+- **Chat on past videos.** A past YouTube stream's chat replay is read like live chat: moments where it got much
+  busier are marked for the AI, and a clip with no AI heading gets one from what chat felt. Only counts are kept,
+  never what anyone wrote. (`PEAKCUT_REPLAY_CHAT=0` turns it off. Twitch and Kick past streams are not read yet.)
 - **Editing a finished clip.** Change the big text, captions, style and trim (a filmstrip with two handles), and add
   music and pictures (see [Editing a clip](#editing-a-clip)).
 - **Workspaces per creator.** Channels, clip settings, posting rules and an activity log for each creator you clip.
