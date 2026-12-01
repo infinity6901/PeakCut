@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from . import admin as admins
 from . import campaigns, discover
 from . import account, load, shortcut, updates
-from . import (accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, jobs, live, logs, media, posting,
+from . import (accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, jobs, live, logs, media, niches, posting,
                profiles, render, safe, templates, transcribe, usage, vault)
 
 from . import tools as _tools  # noqa: E402
@@ -2217,6 +2217,11 @@ def _handlemark_public() -> dict:
     accs = [{"id": a["id"], "platform": a["platform"], "name": a["name"], "label": a.get("label", a["platform"]),
              "text": s["accounts"].get(a["id"], ""), "shows": handlemark.text_for(a, s)} for a in accounts.list_accounts()]
     return {**s, "account_list": accs, "max": handlemark.MAX_TEXT}
+
+
+@app.get("/api/niches")
+def niches_list():
+    return niches.listing()
 
 
 @app.get("/api/watermark-text")

@@ -140,6 +140,10 @@ Open a finished clip to change it. Nothing is re-made until you press **Update v
 - **Watermark.** On the **Styles** page, upload one picture that goes on every clip, with a place, a size and how
   see-through it is. A campaign's own logo is used instead on that campaign's clips. Clips already made keep their
   look until they are made again.
+- **Kinds of content.** In a streamer's settings, *Kind of content* (gaming, just chatting or IRL, podcast or
+  interview, sports or live events) tells the AI what makes a good clip there and what to skip, for videos and live
+  checks. Add your own as `data/niches/<id>.json` (`name`, `description`, `what_counts`, `skip`, `min_len`,
+  `max_len`); a file with a built-in id replaces it.
 - **Handle on posted clips.** On the **Styles** page, *Handle on posted clips* puts a short line (your @handle) on the
   copy that is uploaded, chosen per account, then per platform, then the account name, then a default. The clip you
   download is never changed, the copy is made once and reused, and if making it fails the post goes out without it.

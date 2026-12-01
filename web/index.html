@@ -4332,6 +4332,7 @@ function drawCreatorForm() {
       <div class="fields"><div class="f">Style${tplChip("cf_tpl", tplOf(c.template) ? c.template : S.tpl.default, {k: "template"})}</div>
         <label class="sw span"><input type="checkbox" data-k="captions" ${c.captions === false ? "" : "checked"}>Generate captions</label>
         <label class="f">Game<input data-k="game" value="${esc(c.game || "")}" placeholder="Read from the title"><small class="sub" style="font-weight:400">Left empty, the game is read from the stream's title. Set it for a streamer whose title says nothing: GTA 6, Fortnite, Elden Ring.</small></label>
+        <label class="f">Kind of content<select data-k="niche"><option value="">Not set</option>${(S.niches || []).map(n => `<option value="${esc(n.id)}"${c.niche === n.id ? " selected" : ""}>${esc(n.name)}</option>`).join("")}</select><small class="sub" style="font-weight:400">Tells the AI what makes a good clip for this kind of stream${(S.niches || []).find(n => n.id === c.niche) ? `: ${esc((S.niches.find(n => n.id === c.niche)).description)} Clips of ${S.niches.find(n => n.id === c.niche).min_len} to ${S.niches.find(n => n.id === c.niche).max_len} seconds work best.` : "."}</small></label>
         <label class="f">Shortest clip (seconds)<input data-k="min_len" type="number" value="${c.min_len}"></label>
         <label class="f">Longest clip (seconds)<input data-k="max_len" type="number" value="${c.max_len}"></label>
         <label class="f">Clips per video<input data-k="max_clips" type="number" value="${c.max_clips}"></label>
@@ -7067,7 +7068,7 @@ $("#main").addEventListener("scroll", () => $(".topbar").classList.toggle("stuck
   setTimeout(() => whatsNewOnce(false, firstTour), 700);
   checkNew(true);
   if (!S.cp.rows) loadCampaigns();          // for the count beside Campaigns in the sidebar
-  Promise.all([loadMyCamps(), loadTpls()]).then(() => { drawShell(); drawCampBar(); if (S.view === "campaigns") drawCampView(); if (creator() && S.ctab === "campaign") drawCreatorForm(); if ($("#add")) drawAdd(S.view === "overview" ? "hero" : "compact"); });
+  Promise.all([loadMyCamps(), loadTpls(), api("/api/niches").then(n => { S.niches = n; }).catch(() => {})]).then(() => { drawShell(); drawCampBar(); if (S.view === "campaigns") drawCampView(); if (creator() && S.ctab === "campaign") drawCreatorForm(); if ($("#add")) drawAdd(S.view === "overview" ? "hero" : "compact"); });
   setInterval(async () => { try { S.status = await api("/api/status"); drawShell(); if (S.view === "overview") drawOverview(); checkNew(); checkRelease(); } catch {} }, 15000);
   setInterval(() => { if (S.view === "schedule" && !document.hidden && !$("#formdlg").open && !$("#schdlg").open) loadSchedule(); }, 30000);   // posts going out, views coming in
   if (S.view !== "overview" && S.view !== "discover") Promise.all([loadFamous(), loadLive()]).then(drawShell);

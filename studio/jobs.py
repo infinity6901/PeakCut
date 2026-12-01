@@ -1251,6 +1251,12 @@ def _run_job(job):
             game = ""
     if not game:
         game = games.detect(job["title"], src.get("name"))[0] or ""
+    niche = ""
+    if job.get("creator"):
+        try:
+            niche = (creators.get(job["creator"]) or {}).get("niche") or ""
+        except Exception:  # noqa: BLE001
+            niche = ""
     if game and job.get("game") != game:
         job["game"] = game
     t0 = time.time()
@@ -1479,7 +1485,7 @@ def _run_job(job):
         try:
             found, ai = brain.find_clips(bw, db[s0: s0 + int((b - a) / 16000) + 1], (b - a) / 16000, job["title"],
                                          job["uploader"], quota, int(o["min_len"]), int(o["max_len"]), notes.append,
-                                         game=game, force=bool(o.get("force")), focus=o.get("focus", ""),
+                                         game=game, force=bool(o.get("force")), focus=o.get("focus", ""), niche=niche,
                                          chat=(lambda s_, e_, sh=shift: chat.spike(s_ + sh, e_ + sh)) if chat else None)
         except brain.NoAI as e:
             if not job["clips"]:
