@@ -135,10 +135,13 @@ Open a finished clip to change it. Nothing is re-made until you press **Update v
   **pictures** (PNG, JPG, WebP or GIF, up to 8 MB), each with a start and end second, a place and a size. The music
   loops, fades out at the end and sits under the clip's own sound, which is loudness-matched first. Files are kept
   per account in `data/users/<id>/studio/` (30 of each kind) and can be reused on other clips. The live preview shows
-  the pictures but not the music.
+  the pictures but not the music. Downloading several clips as a zip also gives each one a `.txt` with its title,
+  description and hashtags, for posting by hand.
 - **Watermark.** On the **Styles** page, upload one picture that goes on every clip, with a place, a size and how
   see-through it is. A campaign's own logo is used instead on that campaign's clips. Clips already made keep their
   look until they are made again.
+- **Push-in.** Under Studio, tick *Push in on the loudest moment*: the picture zooms in 12% for a moment at the
+  loudest point of the clip (not the first second or the last two), under the captions. A silent clip gets none.
 - **Webcam.** With the gameplay layout, a clip whose webcam shows nobody is drawn without the webcam. If PeakCut
   cannot tell, it keeps the webcam.
 

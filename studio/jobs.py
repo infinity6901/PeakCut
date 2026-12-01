@@ -561,6 +561,8 @@ def request_render(jid, cid, changes: dict):
         new["template"] = ""
     if "hashtags" in changes:
         new["hashtags"] = _tags(changes["hashtags"])
+    if "punch" in changes:                           # a push-in on the loudest moment
+        new["punch"] = bool(changes["punch"])
     if "music" in changes:                           # the Studio part: a track and pictures on the clip
         new["music"] = addons.clean_music(changes["music"])
     if "pictures" in changes:

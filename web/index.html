@@ -6140,6 +6140,7 @@ async function cdStudioInit() {
   }
   cdStudioDraw();
 }
+const STUDIO_DEFAULT = {music: null, pictures: [], punch: false};
 const STUDIO_POS = [["tl", "Top left"], ["tc", "Top centre"], ["tr", "Top right"], ["mc", "Middle"], ["bl", "Bottom left"], ["bc", "Bottom centre"], ["br", "Bottom right"]];
 function cdStudioDraw() {
   const box = $("#cdstudio"), c = jobOf(D.jid)?.clips.find(x => x.id === D.cid); if (!box || !c || !D.studio) return;
@@ -6159,11 +6160,12 @@ function cdStudioDraw() {
       <button type="button" class="btn sm ghost" data-stx="premove" aria-label="Remove picture">${ic("x")}</button></div>`).join("")}
     <div class="st-row"><select data-st="padd" aria-label="Add a picture"${pics.length >= 6 ? " disabled" : ""}><option value="">Add a picture…</option>${opt(D.studio.pictures.map((x, i) => [x.file, "Picture " + (D.studio.pictures.length - i)]), "")}</select>
       <label class="btn sm">${ic("up")}Upload picture<input type="file" data-up="pictures" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label></div>
+    <label class="st-row"><input type="checkbox" data-st="punch"${cdVal(c, "punch") ? " checked" : ""}> Push in on the loudest moment</label>
     <p class="help">Times are seconds from the start of the clip. Press Update video to make the new version.</p>`;
 }
 function cdStudioSet(k, v) {
   const c = jobOf(D.jid)?.clips.find(x => x.id === D.cid); if (!c) return;
-  if (JSON.stringify(v) === JSON.stringify(c[k] ?? (k === "music" ? null : []))) delete D.draft[k]; else D.draft[k] = v;
+  if (JSON.stringify(v) === JSON.stringify(c[k] ?? STUDIO_DEFAULT[k])) delete D.draft[k]; else D.draft[k] = v;
   if (D.view !== "preview" && k) cdView("preview");
   cdPaint(); cdStudioDraw();
 }
@@ -6180,6 +6182,7 @@ async function cdStudioChange(e) {
   }
   const k = t.dataset.st; if (!k) return;
   const pics = (cdVal(c, "pictures") || []).map(p => ({...p})), i = Number(t.closest("[data-i]")?.dataset.i);
+  if (k === "punch") return cdStudioSet("punch", t.checked);
   if (k === "music") return cdStudioSet("music", t.value ? {file: t.value, volume: cdVal(c, "music")?.volume ?? 25} : null);
   if (k === "volume") return cdStudioSet("music", {...cdVal(c, "music"), volume: Number(t.value)});
   if (k === "padd") { if (!t.value) return; pics.push({file: t.value, start: 0, end: Math.min(5, cdVal(c, "end") - cdVal(c, "start")), pos: "tr", size: 30}); return cdStudioSet("pictures", pics); }
@@ -6278,7 +6281,7 @@ function cdSync() {        // the controls and the draft bar follow the draft
   const l = $("#cdlen"); if (l) l.textContent = fmt(Math.max(0, cdVal(c, "end") - cdVal(c, "start")));
   cdStripSync();
   const changed = ["hook", "style", "layout", "start", "end"].some(k => k in D.draft && String(D.draft[k]) !== String(c[k]))
-    || ["music", "pictures"].some(k => k in D.draft && JSON.stringify(D.draft[k]) !== JSON.stringify(c[k] ?? (k === "music" ? null : [])));
+    || ["music", "pictures", "punch"].some(k => k in D.draft && JSON.stringify(D.draft[k]) !== JSON.stringify(c[k] ?? STUDIO_DEFAULT[k]));
   const bar = $("#cddraft"); if (bar) bar.hidden = !changed;
   if (!changed && D.view === "preview") cdView("video");
 }
@@ -6938,7 +6941,7 @@ document.addEventListener("click", async e => {
     if (a === "cdupdate" || a === "cdcopy") {
       const j = jobOf(D.jid), c = j?.clips.find(x => x.id === D.cid), body = {};
       ["hook", "style", "layout", "start", "end"].forEach(k => body[k] = cdVal(c, k));
-      body.music = cdVal(c, "music") || null; body.pictures = cdVal(c, "pictures") || [];
+      body.music = cdVal(c, "music") || null; body.pictures = cdVal(c, "pictures") || []; body.punch = !!cdVal(c, "punch");
       if (a === "cdupdate") { await send(`/api/jobs/${D.jid}/clips/${D.cid}/render`, body); toast("Updating the video. Posts wait for the new version.", "ok"); D.draft = {}; await tick(); return drawClipDlg(true); }
       const r = await send(`/api/jobs/${D.jid}/clips/${D.cid}/copy`, body); D.draft = {}; await send(`/api/jobs/${D.jid}/clips/${D.cid}`, {draft: {}}, "PATCH");
       toast("Making a new clip. This one stays as it is.", "ok"); await tick(); if (r?.clip) { D.cid = r.clip; drawClipDlg(true); } return;
