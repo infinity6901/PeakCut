@@ -72,6 +72,24 @@ try: accounts.youtube_comments({"id": "a1"}, "vid1"); msg = ""
 except ValueError as e: msg = str(e)
 check("a refused permission says to connect again", "connect it again" in msg)
 
+# ---- Instagram comments
+calls.clear()
+def iget(url, **k):
+    calls.append(("GET", url, k.get("params")))
+    return R(200, {"data": [{"id": "17", "text": "love this", "username": "mia", "replies": {"data": [{"id": "x"}]}}, {"id": "18", "text": "how?", "username": "joe"}, {"id": "", "text": "x"}]})
+def ipost(url, **k):
+    calls.append(("POST", url, k.get("data")))
+    return R(200, {"id": "IR1"})
+httpx.get, httpx.post = iget, ipost
+got = accounts.instagram_comments({"id": "ig_1", "api": "instagram", "token": "t", "token_time": time.time()}, "m1", 5)
+check("Instagram comments are shaped like YouTube's", got, [{"id": "17", "author": "mia", "text": "love this", "replies": 1}, {"id": "18", "author": "joe", "text": "how?", "replies": 0}])
+check("...read from the post's comments", calls[0][1].endswith("/m1/comments"), True)
+check("an Instagram reply goes to the comment", (accounts.instagram_reply({"id": "ig_1", "api": "instagram", "token": "t", "token_time": time.time()}, "18", "thanks!"), calls[1][1].endswith("/18/replies"), calls[1][2]), ("IR1", True, {"message": "thanks!"}))
+httpx.get = lambda url, **k: R(400, {"error": {"message": "(#10) Application does not have permission", "code": 10}})
+try: accounts.instagram_comments({"id": "ig_1", "api": "instagram", "token": "t", "token_time": time.time()}, "m1"); msg = ""
+except ValueError as e: msg = str(e)
+check("a missing Instagram permission says to connect again", "connect it again" in msg, True)
+
 # ---- replies
 acc = {"id": "a1", "platform": "youtube", "name": "chan"}
 accounts.get = lambda aid: acc if aid == "a1" else None
@@ -115,4 +133,17 @@ check("it cannot be posted twice", ok)
 def no_scope(*a, **k): raise ValueError("YouTube did not allow this. Disconnect the account and connect it again so PeakCut may read and answer comments.")
 accounts.youtube_comments = no_scope
 check("a missing permission is a message, not a crash", replies.run([post(1, 1, 1)]), 0)
+# an Instagram post is read through Instagram and answered through it
+igp = dict(post(2, 1, 1), platform="instagram", remote_id="m9")
+iacc = {"id": "a1", "platform": "instagram", "name": "@me"}
+accounts.get = lambda aid: iacc
+accounts.instagram_comments = lambda a, v, n=20: [{"id": "c77", "author": "Kim", "text": "so good", "replies": 0}]
+brain.ask_ai = lambda prompt, schema=None, **k: ([{"i": 0, "reply": "thank you so much", "skip": False}], "m", 1)
+check("an Instagram post gets a draft", replies.run([igp]), 1)
+check("...marked as Instagram", [x["platform"] for x in replies.listing()], ["instagram"])
+isent = []
+accounts.instagram_reply = lambda a, cid, t: isent.append((cid, t)) or "r"
+accounts.youtube_reply = lambda *a: isent.append("WRONG")
+replies.post("c77")
+check("...and answered on Instagram", isent, [("c77", "thank you so much")])
 print("ALL PASSED" if not fails else f"{len(fails)} failed"); sys.exit(1 if fails else 0)

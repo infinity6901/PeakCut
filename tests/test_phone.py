@@ -49,7 +49,7 @@ check("enabled once token, chat and the switch are set", phoneapproval.enabled()
 d = Path(tempfile.mkdtemp(dir=os.environ["PEAKCUT_DATA"]))
 (d / "clips").mkdir()
 (d / "clips" / "c1.mp4").write_bytes(b"x" * 100)
-clip = {"id": "c1", "file": "c1.mp4", "title": "Old title", "hook": "He bet his rent now", "score": 77, "start": 0, "end": 30}
+clip = {"id": "c1", "status": "done", "file": "c1.mp4", "title": "Old title", "hook": "He bet his rent now", "score": 77, "start": 0, "end": 30}
 job = {"id": "20260101-000000-abcdef", "dir": str(d), "clips": [clip], "source": {}, "status": "done", "creator": "", "user": "u_local"}
 jobs._jobs[job["id"]] = job
 sent, queue = [], []
@@ -82,7 +82,20 @@ check("skip marks it skipped", clip.get("approval"), "skipped")
 queue.append({"update_id": 6, "callback_query": {"id": "q", "data": "ok:deadbeef", "message": {"chat": {"id": 42}}}})
 phoneapproval.poll_once()
 check("an unknown button changes nothing", clip.get("approval"), "skipped")
-big = {"id": "c2", "file": "missing.mp4", "title": "B", "score": 1, "start": 0, "end": 5}
+# approving can also queue the clip for chosen accounts
+from studio import posting
+accounts.list_accounts = lambda: [{"id": "a1"}, {"id": "a2"}]
+check("only connected accounts are kept", phoneapproval.set_post_accounts(["a1", "ghost", "a1"]), ["a1"])
+queued = []
+posting.enqueue = lambda job, clip, ids, **k: queued.append(ids) or [{"id": "p"}]
+clip["approval"] = "asked"
+check("approving queues for the chosen accounts", phoneapproval.apply(job, clip, "approved"), "Approved. Queued for 1 account(s).")
+check("...with those accounts only", queued, [["a1"]])
+check("skipping queues nothing", (phoneapproval.apply(job, clip, "skipped"), len(queued)), ("Skipped.", 1))
+phoneapproval.set_post_accounts([])
+check("with none chosen, approving only marks", (phoneapproval.apply(job, clip, "approved"), len(queued)), ("Approved.", 1))
+check("an unfinished clip can't be approved", phoneapproval.apply(job, {"id": "z", "status": "rendering"}, "approved"), "That clip is not finished yet.")
+big = {"id": "c2", "status": "done", "file": "missing.mp4", "title": "B", "score": 1, "start": 0, "end": 5}
 job["clips"].append(big)
 sent.clear(); phoneapproval._send(job, big)
 check("a clip that can't be attached goes as a message", sent[0][0], "sendMessage")
@@ -93,5 +106,13 @@ phoneapproval._call = boom
 accounts.save_settings({"telegram_approve": True})
 check("a failed send never raises", phoneapproval._send(job, {"id": "c3", "title": "x", "start": 0, "end": 1}), False)
 check("the token is not in saved pending data", "SECRET" not in json.dumps(phoneapproval._read()))
+# ---- the daily summary
+from studio import posting
+now_ = time.time() if "time" in globals() else __import__("time").time()
+dclip = {"id": "d1", "status": "done", "title": "Best of the day", "score": 91, "made_at": now_, "approval": "asked"}
+djob = {"id": "20260102-000000-dddddd", "dir": str(d), "clips": [dclip], "source": {}, "status": "done", "creator": "", "user": "u_local"}
+jobs._jobs[djob["id"]] = djob; djob["created"] = now_; jobs._by_user.setdefault("u_local", {})[djob["id"]] = djob
+lines = posting._digest_extras()
+check("the summary names the best clip and clips waiting", any("Best of the day" in l and "91" in l for l in lines) and any("waiting for your Approve" in l for l in lines))
 print(f"\n{len(fails)} failed" if fails else "\nall passed")
 sys.exit(1 if fails else 0)

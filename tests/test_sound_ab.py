@@ -72,6 +72,19 @@ soundevents.remove()
 check("remove deletes it", soundevents.ready(), False)
 soundevents.SHA256 = real_sha
 
+# ---- ending after a reaction
+ev = {"laughter": np.zeros(40, dtype=np.float32), "cheering": np.zeros(40, dtype=np.float32), "screaming": np.zeros(40, dtype=np.float32)}
+ev["laughter"][18:24] = 0.9                      # laughing from second 18 to 23
+check("a clip cut mid-laugh ends just after it", soundevents.snap_end(ev, 21.0), 24.4)
+check("...but at most 4 seconds later", soundevents.snap_end(ev, 20.0), 24.0)
+check("a clip that ends in quiet is left alone", soundevents.snap_end(ev, 10.0), 10.0)
+check("a clip ending after the laugh is left alone", soundevents.snap_end(ev, 30.0), 30.0)
+ev["cheering"][10:35] = 0.9
+check("it never stretches more than 4 seconds", soundevents.snap_end(ev, 12.0), 16.0)
+check("...nor past the longest a clip may be", soundevents.snap_end(ev, 12.0, limit=13.0), 13.0)
+check("the offset is honoured", soundevents.snap_end(ev, 11.0, offset=10), 15.0)
+check("no sounds, no change", (soundevents.snap_end({}, 20.0), soundevents.snap_end(None, 20.0)), (20.0, 20.0))
+
 # ---- style A/B test
 check("off by default: a clip keeps its style", abtest.assign("b-bounce", templates.get("b-bounce")["look"])[0], "b-bounce")
 for bad, why in (([], "none"), (["b-bounce"], "one"), (["b-bounce", "nope"], "unknown"), (["b-bounce", "b-hype", "b-box", "b-fill", "b-word"], "five")):

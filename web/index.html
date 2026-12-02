@@ -4070,6 +4070,7 @@ function clipHtml(j, c) {
       ${c.status === "done" ? clipWhere(c) : ""}
       <div class="clip-foot">
         ${busyClip ? "" : `<label class="selck" title="Select this clip"><input type="checkbox" data-sel="${key}" ${sel().has(key) ? "checked" : ""} aria-label="Select this clip"></label>`}
+        ${c.status === "done" ? `<button class="btn sm icon ghost${c.approval === "approved" ? " primary" : ""}" data-act="approve" data-v="approved" ${a} title="${c.approval === "approved" ? "Approved" : "Approve this clip"}" aria-label="Approve this clip">${ic("check")}</button><button class="btn sm icon ghost${c.approval === "skipped" ? " primary" : ""}" data-act="approve" data-v="skipped" ${a} title="${c.approval === "skipped" ? "Skipped" : "Skip this clip"}" aria-label="Skip this clip">${ic("x")}</button>` : ""}
         ${c.status === "done" ? `<a class="btn sm icon ghost" href="${m}${esc(c.file)}?download=1" title="Download" aria-label="Download">${ic("down")}</a>` : ""}
         <button class="btn sm icon ghost" data-act="copy" ${a} title="Copy post text" aria-label="Copy post text">${ic("copy")}</button>
         ${busyClip ? "" : `<button class="btn sm icon ghost" data-act="delclip" ${a} title="Delete this clip" aria-label="Delete this clip">${ic("trash")}</button>`}
@@ -6007,11 +6008,13 @@ async function drawSettings() {
       else if (S.speechTimer) { S.speechTimer = null; S.status = await api("/api/status"); }
     }
     if (tab === "phone") {
-      const [st, hb] = await Promise.all([api("/api/settings"), api("/api/hooks")]);
+      const [st, hb, accs, apa] = await Promise.all([api("/api/settings"), api("/api/hooks"), api("/api/accounts"), api("/api/approve-accounts")]);
       body.innerHTML = `<section class="set-sec"><h2>Approve clips from your phone</h2>
         <p class="help">PeakCut sends each finished clip to your Telegram chat with Approve and Skip buttons. Reply to the message with some words to change the clip's title. Make a bot with @BotFather, send it a message, and paste its token and your chat id here.</p>
         <div class="cmp-two"><label class="f">Bot token<input id="ph_token" type="password" autocomplete="off" placeholder="${st.telegram_token ? "Saved. Leave blank to keep it" : "123456:ABC…"}"></label>
           <label class="f">Chat id<input id="ph_chat" value="${esc(st.telegram_chat || "")}" placeholder="Your chat id"></label></div>
+        <div style="margin-top:14px"><b>When I approve a clip, also queue it for:</b><p class="help">Leave all unticked and approving only marks the clip. Clips already queued for an account are not queued twice.</p>
+          <div class="row" style="flex-wrap:wrap;gap:8px">${(accs.accounts || accs || []).map(x => `<label class="sw"><input type="checkbox" data-apa value="${esc(x.id)}" ${apa.accounts.includes(x.id) ? "checked" : ""}>${esc(x.name)}</label>`).join("") || `<span class="sub">No accounts connected yet.</span>`}</div></div>
         <label class="sw" style="margin-top:14px"><input type="checkbox" id="ph_on" ${st.telegram_approve ? "checked" : ""}>Send every finished clip to my phone to approve</label>
         <div class="row" style="margin:14px 0"><button class="btn primary" data-act="phonesave">Save</button><button class="btn" data-act="phonetest">Send a test message</button></div>
         <h2 style="margin-top:28px">Hook bank</h2>
@@ -6033,11 +6036,11 @@ async function drawSettings() {
         ${au.ab.rows.length ? `<ul class="hb-list">${au.ab.rows.map(r => `<li><span><b>${esc(r.name)}</b> · ${r.clips} clips · ${r.posted} posted${r.median !== null ? ` · about ${r.median} views` : ""}</span></li>`).join("")}</ul>` : ""}
         ${au.ab.advice ? `<p class="sub">${esc(au.ab.advice)}</p>` : ""}
         <h2 style="margin-top:28px">Comment replies</h2>
-        <p class="help">PeakCut reads new comments on your YouTube clips from the last 14 days and drafts short answers. Nothing is posted until you press Post. If YouTube refuses, disconnect the account and connect it again so PeakCut may answer comments.</p>
+        <p class="help">PeakCut reads new comments on your YouTube and Instagram clips from the last 14 days and drafts short answers. Nothing is posted until you press Post. If YouTube or Instagram refuses, disconnect the account and connect it again so PeakCut may answer comments.</p>
         <label class="sw"><input type="checkbox" id="rp_on" ${st.replies_on ? "checked" : ""}>Draft replies to comments</label>
         <label class="f" style="margin-top:12px">How you talk<input id="rp_voice" maxlength="300" value="${esc(st.reply_voice || "")}" placeholder="Friendly, short, a bit nerdy. Lowercase is fine."></label>
         <div class="row" style="margin:14px 0"><button class="btn primary" data-act="replysave">Save</button><button class="btn" data-act="replyrun">Check comments now</button></div>
-        ${au.replies.length ? `<ul class="hb-list">${au.replies.map(r => `<li style="display:grid;grid-template-columns:1fr auto;gap:6px"><span class="sub"><b>${esc(r.author)}</b> on “${esc(r.title)}”: ${esc(r.comment)}</span><span></span>
+        ${au.replies.length ? `<ul class="hb-list">${au.replies.map(r => `<li style="display:grid;grid-template-columns:1fr auto;gap:6px"><span class="sub"><b>${esc(r.author)}</b> on ${r.platform === "instagram" ? "Instagram" : "YouTube"} “${esc(r.title)}”: ${esc(r.comment)}</span><span></span>
           <input data-rid="${esc(r.id)}" value="${esc(r.reply)}" maxlength="500"><span class="row"><button class="btn sm primary" data-act="replypost" data-v="${esc(r.id)}">Post</button><button class="btn sm ghost" data-act="replydel" data-v="${esc(r.id)}">Discard</button></span></li>`).join("")}</ul>` : `<p class="sub">No drafts waiting.</p>`}</section>`;
     }
     if (tab === "profile") {
@@ -6665,6 +6668,11 @@ document.addEventListener("click", async e => {
       await send("/api/auth/password", {current:$("#pw_cur")?.value || "", new:$("#pw_new").value});
       toast("Password changed. Other devices were signed out.", "ok"); return drawSettings();
     }
+    if (a === "approve") {
+      const r = await send(`/api/clips/${d.j}/${encodeURIComponent(d.c)}/approval`, {verdict: d.v});
+      const j = jobOf(d.j), c = j?.clips.find(x => x.id === d.c); if (c) c.approval = d.v;
+      toast(r.note || "Saved", "ok"); return render();
+    }
     if (a === "delclip") {
       if (!await ask("Delete this clip?", "The clip is removed for good. The video and its other clips stay.", "Delete clip", true)) return;
       await api(`/api/jobs/${d.j}/clips/${encodeURIComponent(d.c)}`, {method:"DELETE"});
@@ -7018,7 +7026,8 @@ document.addEventListener("click", async e => {
     if (a === "phonesave") {
       const d = {telegram_chat: $("#ph_chat").value, telegram_approve: $("#ph_on").checked};
       if ($("#ph_token").value) d.telegram_token = $("#ph_token").value;
-      await send("/api/settings", d, "PUT"); toast("Saved", "ok"); return drawSettings();
+      await send("/api/settings", d, "PUT");
+      await send("/api/approve-accounts", {accounts: $$("[data-apa]:checked").map(i => i.value)}, "PUT"); toast("Saved", "ok"); return drawSettings();
     }
     if (a === "phonetest") { await api("/api/alerts/test", {method:"POST"}); return toast("Test message sent. Check your phone.", "ok"); }
     if (a === "hookdel" || a === "hookclear") {

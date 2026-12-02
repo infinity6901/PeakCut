@@ -160,3 +160,29 @@ def label_for(ev: dict, s: float, e: float, offset: float = 0.0) -> str:
         if len(seg) and float(seg.max()) >= best:
             best, name = float(seg.max()), kind
     return name
+
+
+REACT = ("laughter", "cheering", "screaming")      # reactions that should be allowed to finish before the clip ends
+MAX_EXTRA = 4.0                                   # the most a clip is ever lengthened for one
+PAD = 0.4                                         # a little room after the reaction fades
+
+
+def snap_end(ev: dict, end: float, offset: float = 0.0, limit: float = None) -> float:
+    """If a clip would be cut while a laugh, cheer or scream is still going, the end moves to just after it fades:
+    never more than MAX_EXTRA seconds later, and never past `limit` (the longest a clip may be). Clips that end in
+    quiet are returned as they are."""
+    if not ev:
+        return end
+    n = min(len(ev[k]) for k in REACT if k in ev) if any(k in ev for k in REACT) else 0
+    if not n:
+        return end
+    hot = lambda i: 0 <= i < n and any(float(ev[k][i]) >= THRESHOLD for k in REACT if k in ev)   # noqa: E731
+    i = int(end + offset)
+    if not hot(i):
+        return end
+    j = i
+    while hot(j) and j - i < MAX_EXTRA:
+        j += 1
+    new = j - offset + PAD
+    new = max(end, min(new, end + MAX_EXTRA))
+    return round(min(new, limit) if limit is not None else new, 2)

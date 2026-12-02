@@ -679,7 +679,43 @@ def digest_text() -> str:
         lines.append("No creators set up yet.")
     if o["paused"]:
         lines.append("Posting is paused.")
+    lines += _digest_extras()
     return "\n".join(lines)
+
+
+def _digest_extras() -> list:
+    """The newer lines of the daily summary: the best clip of the day, clips waiting for a yes, hits to remix, reply
+    drafts and the latest lesson. Each is left out when it has nothing to say, and none can break the summary."""
+    out = []
+    try:
+        since = time.time() - 86400
+        best, waiting = None, 0
+        for j in jobs.list_jobs():
+            job = jobs.get(j["id"])
+            for c in (job or {}).get("clips", []):
+                if c.get("status") != "done":
+                    continue
+                if c.get("approval") == "asked":
+                    waiting += 1
+                if (c.get("made_at") or 0) >= since and (best is None or c.get("score", 0) > best.get("score", 0)):
+                    best = c
+        if best and best.get("score"):
+            out.append(f"Best clip today: \"{str(best.get('title') or best.get('hook') or 'Clip')[:60]}\" (score {best['score']})")
+        if waiting:
+            out.append(f"{waiting} clip(s) are waiting for your Approve or Skip.")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if lessons.remixes():
+            out.append(f"{len(lessons.remixes())} hit(s) have new headings to try (Settings > Audience).")
+        if replies.listing():
+            out.append(f"{len(replies.listing())} comment reply draft(s) are waiting for you.")
+        lat = lessons.listing()
+        if lat and time.time() - lat[0]["at"] < 86400:
+            out.append("New lesson: " + lat[0]["text"])
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 def start():
