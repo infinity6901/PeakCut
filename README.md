@@ -154,6 +154,15 @@ Open a finished clip to change it. Nothing is re-made until you press **Update v
   A few are shown to the AI when it looks for clips, as examples of the style you like, never to copy.
 - **Search tags and a pinned comment.** Each clip now also gets 6 to 10 search phrases and a one-line question for the
   pinned comment. Both can be edited in the clip window and are included in the post text of downloaded clips.
+- **Lessons from results.** A few days after a clip is posted, its views (already tracked for the post queue) are compared
+  with the middle of that account's last 10 posts. 3x or more is a hit and its heading goes to the hook bank; half or
+  less is a flop and the AI writes one short, testable lesson from it. Up to 5 lessons are shown to the AI when it looks
+  for clips, as hints and never rules. See and remove them in **Settings > Audience**. Needs at least 3 earlier posts.
+- **Comment reply drafts.** Switch on *Draft replies to comments* in **Settings > Audience** and describe how you talk.
+  New comments on YouTube clips from the last 14 days get a short drafted answer (spam and links are skipped), checked
+  every 30 minutes or with *Check comments now*. Nothing is posted until you press **Post**. This needs a new Google
+  permission (`youtube.force-ssl`): disconnect your YouTube account and connect it again once. Untested against real
+  YouTube here: the sandbox cannot reach it, so the tests use stand-ins.
 - **Handle on posted clips.** On the **Styles** page, *Handle on posted clips* puts a short line (your @handle) on the
   copy that is uploaded, chosen per account, then per platform, then the account name, then a default. The clip you
   download is never changed, the copy is made once and reused, and if making it fails the post goes out without it.

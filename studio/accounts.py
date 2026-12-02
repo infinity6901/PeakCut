@@ -23,10 +23,11 @@ _lock = threading.RLock()
 _states: dict = {}   # one-time values for the connect redirects: state -> (user id, when, platform)
 
 SECRET_KEYS = ("discord_webhook", "telegram_token")
-SETTING_DEFAULTS = {"discord_webhook": "", "telegram_token": "", "telegram_chat": "", "telegram_approve": False, "paused": False,
+SETTING_DEFAULTS = {"discord_webhook": "", "telegram_token": "", "telegram_chat": "", "telegram_approve": False, "replies_on": False, "reply_voice": "", "paused": False,
                     "digest_hour": 8, "last_digest": "", "tour_done": False, "os_seen": False, "rated": False, "day_limit": 3}
 
-YT_SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
+YT_SCOPES = ("https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly "
+             "https://www.googleapis.com/auth/youtube.force-ssl")     # the last one lets PeakCut read and answer comments
 IG = "https://graph.instagram.com"
 FB = "https://graph.facebook.com/v21.0"      # Instagram through Facebook login lives here
 IG_UPLOAD = "https://rupload.facebook.com/ig-api-upload/v21.0"
@@ -319,7 +320,7 @@ def save_settings(patch: dict) -> dict:
         for k, v in patch.items():
             if k not in SETTING_DEFAULTS:
                 continue
-            if k in ("paused", "tour_done", "os_seen", "rated", "telegram_approve"):
+            if k in ("paused", "tour_done", "os_seen", "rated", "telegram_approve", "replies_on"):
                 v = bool(v)
             elif k == "digest_hour":
                 v = max(0, min(23, int(v)))
@@ -493,6 +494,43 @@ def youtube_views(acc, ids: list) -> dict:
         for it in r.get("items", []):
             out[it["id"]] = int(it["statistics"].get("viewCount", 0))
     return out
+
+
+def _yt_comment_error(e: PostError) -> ValueError:
+    text = str(e)
+    if "insufficient" in text.lower() or "scope" in text.lower() or " (403)" in text:
+        return ValueError("YouTube did not allow this. Disconnect the account and connect it again so PeakCut may read and answer comments.")
+    return ValueError(text[:200])
+
+
+def youtube_comments(acc, video_id: str, limit: int = 20) -> list:
+    """Top-level comments on a video, newest first: [{"id", "author", "text", "replies"}] (the id is the thread's)."""
+    try:
+        r = _check(httpx.get("https://www.googleapis.com/youtube/v3/commentThreads",
+                             params={"part": "snippet", "videoId": video_id, "order": "time", "textFormat": "plainText",
+                                     "maxResults": max(1, min(100, limit))},
+                             headers={"Authorization": f"Bearer {_yt_token(acc)}"}, timeout=30), "Reading YouTube comments").json()
+    except PostError as e:
+        raise _yt_comment_error(e) from None
+    out = []
+    for it in r.get("items", []):
+        sn = (it.get("snippet") or {})
+        top = (sn.get("topLevelComment") or {}).get("snippet") or {}
+        out.append({"id": it.get("id", ""), "author": str(top.get("authorDisplayName") or "")[:60],
+                    "text": str(top.get("textDisplay") or top.get("textOriginal") or "")[:500],
+                    "replies": int(sn.get("totalReplyCount") or 0)})
+    return [c for c in out if c["id"] and c["text"]]
+
+
+def youtube_reply(acc, thread_id: str, text: str) -> str:
+    """Answer a comment as the channel. Returns the new comment's id."""
+    try:
+        r = _check(httpx.post("https://www.googleapis.com/youtube/v3/comments", params={"part": "snippet"},
+                              json={"snippet": {"parentId": thread_id, "textOriginal": text[:500]}},
+                              headers={"Authorization": f"Bearer {_yt_token(acc)}"}, timeout=30), "Replying on YouTube").json()
+    except PostError as e:
+        raise _yt_comment_error(e) from None
+    return str(r.get("id") or "")
 
 
 # ------------------------------------------------------------------ Instagram (Instagram Login, professional accounts)
