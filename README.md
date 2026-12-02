@@ -144,6 +144,16 @@ Open a finished clip to change it. Nothing is re-made until you press **Update v
   interview, sports or live events) tells the AI what makes a good clip there and what to skip, for videos and live
   checks. Add your own as `data/niches/<id>.json` (`name`, `description`, `what_counts`, `skip`, `min_len`,
   `max_len`); a file with a built-in id replaces it.
+- **Approve from your phone.** In **Settings > Phone**, add a Telegram bot token (make one with @BotFather, send it a
+  message) and your chat id, and switch on *Send every finished clip to my phone*. Each clip arrives with **Approve**
+  and **Skip** buttons; reply to it with some words to change its title. Only your chat is obeyed. Approving does not
+  post anything; it marks the clip and saves its heading to the hook bank. Clips over 50 MB arrive as a message only.
+  Telegram is checked every 8 seconds, and one bot should serve one PeakCut. Untested against real Telegram here:
+  the sandbox cannot reach it, so the tests use a stand-in.
+- **Hook bank.** Headings of approved clips are kept (up to 60, in **Settings > Phone**, where you can remove them).
+  A few are shown to the AI when it looks for clips, as examples of the style you like, never to copy.
+- **Search tags and a pinned comment.** Each clip now also gets 6 to 10 search phrases and a one-line question for the
+  pinned comment. Both can be edited in the clip window and are included in the post text of downloaded clips.
 - **Handle on posted clips.** On the **Styles** page, *Handle on posted clips* puts a short line (your @handle) on the
   copy that is uploaded, chosen per account, then per platform, then the account name, then a default. The clip you
   download is never changed, the copy is made once and reused, and if making it fails the post goes out without it.

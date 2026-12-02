@@ -114,7 +114,10 @@ def post_text(clip: dict, limit: int = 2200) -> str:
     desc = str(clip.get("description") or "").strip()
     if tags and tags.lower() in desc.lower():          # the description already ends with them
         tags = ""
-    parts = [str(clip.get("title") or "").strip(), desc, tags]
+    search = ", ".join(str(t) for t in (clip.get("search_tags") or []) if str(t).strip())
+    pinned = str(clip.get("pinned_comment") or "").strip()
+    parts = [str(clip.get("title") or "").strip(), desc, tags,
+             ("Search tags: " + search) if search else "", ("Pinned comment: " + pinned) if pinned else ""]
     return "\n\n".join(p for p in parts if p)[:limit]
 
 

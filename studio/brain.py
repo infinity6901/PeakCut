@@ -89,6 +89,8 @@ Rules:
 - title: at most 70 characters, for the post.
 - description: one or two sentences.
 - hashtags: 5 tags without the # sign.
+- search_tags: 6 to 10 short phrases a viewer might type into a search box to find this clip (no # sign, no links).
+- pinned_comment: one short question for the pinned comment that makes viewers reply (at most 100 characters, no links).
 - highlight_words: 3 to 6 single words spoken in the clip that carry the punch.
 - Write hook, title, description, hashtags and highlight_words in the language the video is in, when that language
   is written in Latin letters (a Spanish video gets Spanish ones, a French video French ones), with its proper
@@ -199,6 +201,19 @@ def _dims(v) -> dict:
     return {"dims": got} if len(got) >= 3 else {}
 
 
+def _phrases(v, keep=10) -> list:
+    """Search phrases from the AI: short, plain, no links, no repeats."""
+    out, seen = [], set()
+    for x in (v if isinstance(v, list) else []):
+        if not isinstance(x, (str, int)):
+            continue
+        t = " ".join(re.sub(r"[^\w\s'-]", " ", str(x)).split())[:40]
+        if t and t.lower() not in seen and not re.search(r"https?|www|@", str(x), re.I):
+            seen.add(t.lower())
+            out.append(t)
+    return out[:keep]
+
+
 def _tidy(c, s, e, game=None):
     """Whatever the AI answered, only this shape ever leaves here: clamped numbers, short link-free text."""
     cat = str(c.get("category", "other")).lower()
@@ -216,6 +231,8 @@ def _tidy(c, s, e, game=None):
         "hook": hook_text(c.get("hook")), "title": roman.to_roman(_text(c.get("title"), 100)),
         "description": roman.to_roman(_text(c.get("description"), 300)),
         "hashtags": [t for t in tags if t][:8],
+        "search_tags": _phrases(c.get("search_tags")),
+        "pinned_comment": roman.to_roman(_text(c.get("pinned_comment"), 100)),
         "highlight_words": [roman.to_roman(_text(h, 30)) for h in words][:8],
         "reason": _text(c.get("reason"), 200),
         **_dims(c.get("dims")),
@@ -429,7 +446,7 @@ even if they are only mildly good. Still start on a full sentence and end after 
 
 
 def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=15, max_len=60, log=print, game=None,
-               force=False, focus="", chat=None, niche=""):
+               force=False, focus="", chat=None, niche="", liked=""):
     """The best moments of a video, picked by the AI. With force, it is asked to return its best moments instead of
     none. Raises NoAI when it could not be reached at all. `focus`: what the person clipping wants (a campaign's
     "what to look for"); `game`: the game being played, for its own rules and tags."""
@@ -445,7 +462,7 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
         windows.append((t, min(duration, t + WINDOW_SEC)))
         t += WINDOW_SEC - OVERLAP_SEC
     per_window = max(2, min(8, int(np.ceil(max_clips * 1.5 / len(windows))) + 1))
-    extra = _game_rules(game) + niches.block(niche)
+    extra = _game_rules(game) + niches.block(niche) + (liked or "")
     for a, b in windows:
         chunk = [l for l in lines if a <= l["s"] < b]
         if len(chunk) < 3:
@@ -560,7 +577,7 @@ def post_text(text, title="", uploader="", game=None):
     c = _tidy(c, 0, 0, game) if c else None
     if not c or not (c["title"] or c["description"]):
         raise RuntimeError("The AI answered, but without a usable title or description. Try again.")
-    return {k: c[k] for k in ("title", "description", "hashtags")}
+    return {k: c[k] for k in ("title", "description", "hashtags", "search_tags", "pinned_comment")}
 
 
 # ---------------------------------------------------------------- live: two judges that never see each other's input
