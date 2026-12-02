@@ -130,7 +130,8 @@ def main() -> int:
                 ("text on the posted copy of a clip", ["tests/test_handlemark.py"]),
                 ("kinds of content (niches) for the AI", ["tests/test_niches.py"]),
                 ("phone approval, hook bank, extra clip text", ["tests/test_phone.py"]),
-                ("lessons from results and comment reply drafts", ["tests/test_learn.py"])]
+                ("lessons from results and comment reply drafts", ["tests/test_learn.py"]),
+                ("sound events, style A/B test, remix a hit", ["tests/test_sound_ab.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")

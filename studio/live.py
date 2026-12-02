@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import (adskip, alerts, auth, brain, capture, chatmood, config, creators, ctx, facecam, games, hashtags, jobs, load, media,
+from . import (abtest, adskip, alerts, auth, brain, capture, chatmood, config, creators, ctx, facecam, games, hashtags, jobs, load, media,
                render, transcribe, usage)
 
 # ":username!user@host PRIVMSG #channel :the message"
@@ -874,6 +874,10 @@ class Session:
                  captions=self.job["options"].get("captions", True), status="queued", version=0, made_at=time.time())
         if self.settings.get("look"):
             c.update(look=self.settings["look"], template=self.settings.get("template", ""))
+            try:
+                c["template"], c["look"] = abtest.assign(c["template"], c["look"])        # the style A/B test, when it is on
+            except Exception:  # noqa: BLE001
+                pass
         if not str(c.get("hook") or "").strip():      # the AI gave none: what chat felt, if it felt something
             c["hook"] = self.chat_hook(c["start"], c["end"])
         if self.job["options"].get("hook_text"):      # the person's own big text, in place of the AI's

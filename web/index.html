@@ -5992,15 +5992,18 @@ async function drawSettings() {
         <p class="help" style="margin-top:8px">${u.can ? "When it's on, a new version is installed by itself while nothing is recording or being made, and PeakCut restarts. Off by default." : esc(u.why)}</p></section>`;
     }
     if (tab === "speech") {
-      const r = await api("/api/speech");
+      const r = await api("/api/speech"); r.sound = await api("/api/sound");
       body.innerHTML = `<section class="set-sec"><h2>Speech models</h2><p class="help">PeakCut writes down what is said in a video with a speech model that runs on this computer, one per language. English is always here. Add another language to clip videos spoken in it, then choose that language when adding a video, or on a creator's Setup.</p>
         <div class="speech-list">${r.models.map(m => `<div class="speech-row"><div class="speech-info"><b>${esc(langName(m.lang))}</b><span class="sub">${esc(m.size_mb)} MB · ${esc(m.credit)}</span>
             ${m.state === "downloading" ? `<div class="bar"><i style="width:${m.percent}%"></i></div>` : ""}${m.error && m.state === "missing" ? `<span class="sub" style="color:var(--bad)">The last download failed. Check the internet connection and try again.</span>` : ""}</div>
           <div class="row">${m.state === "ready" ? `<span class="pill ok">${ic("check")}Ready</span>${m.default ? "" : `<button class="btn sm ghost" data-act="speechdel" data-v="${esc(m.lang)}">${ic("trash")}Remove</button>`}`
             : m.state === "downloading" ? `<span class="pill">Downloading ${esc(m.percent)}%</span>`
-            : `<button class="btn sm" data-act="speechget" data-v="${esc(m.lang)}">${ic("down")}Download</button>`}</div></div>`).join("")}</div></section>`;
+            : `<button class="btn sm" data-act="speechget" data-v="${esc(m.lang)}">${ic("down")}Download</button>`}</div></div>`).join("")}</div>
+        <h2 style="margin-top:28px">Sound events</h2><p class="help">An optional small model that hears laughter, screaming, cheering, gasps and bangs in a video, so the AI knows where people reacted. Videos use it by themselves once it is downloaded. About ${esc(r.sound.size_mb)} MB, one time.</p>
+        <div class="speech-row"><div class="speech-info"><b>Laughter, cheers and screams</b><span class="sub">${esc(r.sound.credit)}</span>${r.sound.state === "downloading" ? `<div class="bar"><i style="width:${r.sound.percent}%"></i></div>` : ""}${r.sound.error && r.sound.state === "missing" ? `<span class="sub" style="color:var(--bad)">The last download failed. Check the internet connection and try again.</span>` : ""}</div>
+          <div class="row">${r.sound.state === "ready" ? `<span class="pill ok">${ic("check")}Ready</span><button class="btn sm ghost" data-act="sounddel">${ic("trash")}Remove</button>` : r.sound.state === "downloading" ? `<span class="pill">Downloading ${esc(r.sound.percent)}%</span>` : `<button class="btn sm" data-act="soundget">${ic("down")}Download</button>`}</div></div></section>`;
       clearTimeout(S.speechTimer);
-      if (r.models.some(m => m.state === "downloading")) S.speechTimer = setTimeout(() => { if (S.stab === "speech" && $("#sform")) drawSettings(); }, 1500);
+      if (r.models.some(m => m.state === "downloading") || r.sound.state === "downloading") S.speechTimer = setTimeout(() => { if (S.stab === "speech" && $("#sform")) drawSettings(); }, 1500);
       else if (S.speechTimer) { S.speechTimer = null; S.status = await api("/api/status"); }
     }
     if (tab === "phone") {
@@ -6021,6 +6024,14 @@ async function drawSettings() {
       body.innerHTML = `<section class="set-sec"><h2>Lessons from your results</h2>
         <p class="help">A few days after a clip is posted, PeakCut compares its views with what that account usually gets. Flops teach the AI one lesson each, which it uses the next time it looks for clips. Hits add their heading to the hook bank. Needs a connected account with views.</p>
         ${au.lessons.length ? `<ul class="hb-list">${au.lessons.map(l => `<li><span>${esc(l.text)}</span><button class="btn sm ghost" data-act="lessondel" data-v="${esc(l.text)}">${ic("trash")}Remove</button></li>`).join("")}</ul>` : `<p class="sub">No lessons yet.</p>`}
+        ${au.remix.length ? `<h2 style="margin-top:28px">Remix your hits</h2><p class="help">These clips did far better than usual. Make a new copy with a different heading; the original stays as it is.</p>
+          <ul class="hb-list">${au.remix.map(x => `<li style="display:grid;gap:6px"><span class="sub">“${esc(x.hook)}” did ${esc(x.multiple)}x your normal</span><span class="row" style="flex-wrap:wrap">${x.alts.map(h => `<button class="btn sm" data-act="remixmake" data-p="${esc(x.post)}" data-v="${esc(h)}">${esc(h)}</button>`).join("")}<button class="btn sm ghost" data-act="remixno" data-p="${esc(x.post)}">Dismiss</button></span></li>`).join("")}</ul>` : ""}
+        <h2 style="margin-top:28px">Style test</h2><p class="help">Pick 2 to 4 styles and PeakCut rotates them over new clips, then compares their views. Only captions and headings change; the layout stays. Needs ${5} posted clips with views per style.</p>
+        <div class="row" style="flex-wrap:wrap;gap:8px">${au.templates.map(t => `<label class="sw"><input type="checkbox" data-abt value="${esc(t.id)}" ${au.ab.templates.includes(t.id) ? "checked" : ""}>${esc(t.name)}</label>`).join("")}</div>
+        <label class="sw" style="margin-top:10px"><input type="checkbox" id="ab_on" ${au.ab.on ? "checked" : ""}>Run the test on new clips</label>
+        <div class="row" style="margin:12px 0"><button class="btn primary" data-act="abtsave">Save</button></div>
+        ${au.ab.rows.length ? `<ul class="hb-list">${au.ab.rows.map(r => `<li><span><b>${esc(r.name)}</b> · ${r.clips} clips · ${r.posted} posted${r.median !== null ? ` · about ${r.median} views` : ""}</span></li>`).join("")}</ul>` : ""}
+        ${au.ab.advice ? `<p class="sub">${esc(au.ab.advice)}</p>` : ""}
         <h2 style="margin-top:28px">Comment replies</h2>
         <p class="help">PeakCut reads new comments on your YouTube clips from the last 14 days and drafts short answers. Nothing is posted until you press Post. If YouTube refuses, disconnect the account and connect it again so PeakCut may answer comments.</p>
         <label class="sw"><input type="checkbox" id="rp_on" ${st.replies_on ? "checked" : ""}>Draft replies to comments</label>
@@ -6576,6 +6587,7 @@ document.addEventListener("click", async e => {
       } finally { b.disabled = false; }
       return;
     }
+    if (a === "soundget" || a === "sounddel") { await api("/api/sound", {method: a === "soundget" ? "POST" : "DELETE"}); return drawSettings(); }
     if (a === "speechget" || a === "speechdel") {
       if (a === "speechdel" && !await ask(`Remove the ${langName(d.v)} speech model?`, "Videos in that language can't be clipped until it's downloaded again. Clips already made stay.", "Remove", true)) return;
       b.disabled = true;
@@ -6984,6 +6996,13 @@ document.addEventListener("click", async e => {
     if (a === "plansave") {
       const p = {}; $$("#sform [data-plan]").forEach(i => { (p[i.dataset.plan] ??= {})[i.dataset.f] = Number(i.value); });
       await send("/api/settings", {plans:p}, "PUT"); S.status = await api("/api/status"); toast("Plans saved", "ok"); return drawSettings();
+    }
+    if (a === "remixmake") { const r = await send("/api/remix/" + encodeURIComponent(d.p), {hook: d.v}); toast("A new clip is being made.", "ok"); return drawSettings(); }
+    if (a === "remixno") { await api("/api/remix/" + encodeURIComponent(d.p), {method: "DELETE"}); return drawSettings(); }
+    if (a === "abtsave") {
+      try { await send("/api/abtest", {on: $("#ab_on").checked, templates: $$("[data-abt]:checked").map(i => i.value)}, "PUT"); toast("Saved", "ok"); }
+      catch (e) { toast(e.message, "bad"); }
+      return drawSettings();
     }
     if (a === "lessondel") { await send("/api/lessons/remove", {text: d.v}); return drawSettings(); }
     if (a === "replysave") {

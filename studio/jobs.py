@@ -12,7 +12,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import addons, ai, brain, config, creators, ctx, facecam, fetch_model, games, hookbank, hashtags, lessons, load, logs, media, quality, render, replaychat, roman, safe, templates, transcribe, usage
+from . import abtest, addons, ai, brain, config, creators, ctx, facecam, fetch_model, games, hookbank, hashtags, lessons, load, logs, media, quality, render, replaychat, roman, safe, soundevents, templates, transcribe, usage
 
 log = logs.get("jobs")
 _step: dict = {}          # (video, clip) -> what that clip is doing right now, for the log when one is stopped
@@ -1349,6 +1349,7 @@ def _run_job(job):
     hi = min(len(audio), int(o["range_end"] * 16000)) if o["range_end"] else len(audio)
     span = (hi - lo) / 16000
     db = media.loudness_per_second(audio[lo:hi])
+    heard_sounds = soundevents.per_second(audio[lo:hi]) if soundevents.ready() else {}
 
     vlock, vstate = threading.Lock(), {}
 
@@ -1503,6 +1504,7 @@ def _run_job(job):
             found, ai = brain.find_clips(bw, db[s0: s0 + int((b - a) / 16000) + 1], (b - a) / 16000, job["title"],
                                          job["uploader"], quota, int(o["min_len"]), int(o["max_len"]), notes.append,
                                          game=game, force=bool(o.get("force")), focus=o.get("focus", ""), niche=niche, liked=_liked(),
+                                         sound=(lambda s_, e_, o_=s0: soundevents.label_for(heard_sounds, s_, e_, o_)) if heard_sounds else None,
                                          chat=(lambda s_, e_, sh=shift: chat.spike(s_ + sh, e_ + sh)) if chat else None)
         except brain.NoAI as e:
             if not job["clips"]:
@@ -1531,6 +1533,10 @@ def _run_job(job):
                      captions=o.get("captions", True), status="queued", version=0)
             if o.get("look"):
                 c.update(look=o["look"], template=o.get("template", ""))
+                try:
+                    c["template"], c["look"] = abtest.assign(c["template"], c["look"])     # the style A/B test, when it is on
+                except Exception:  # noqa: BLE001
+                    log.exception("The style test could not pick a style")
             if chat and not str(c.get("hook") or "").strip():     # the AI gave none: what chat felt, if it felt something
                 c["hook"] = chat.hook(c["start"], c["end"])
             if o.get("hook_text"):        # the person's own big text, on every clip, in place of the AI's
