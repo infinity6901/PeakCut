@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from . import admin as admins
 from . import campaigns, discover
 from . import account, load, shortcut, updates
-from . import (accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, hookbank, jobs, lessons, live, logs, media, niches, posting, replies,
+from . import (abtest, accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, hookbank, jobs, lessons, live, logs, media, niches, posting, replies,
                profiles, render, safe, templates, transcribe, usage, vault)
 
 from . import tools as _tools  # noqa: E402
@@ -2545,6 +2545,39 @@ def speech_remove(request: Request, lang: str):
     return speech_list(request)
 
 
+def _sound_row():
+    from . import soundevents
+    return {"state": soundevents.status(), "percent": soundevents.state["percent"], "error": soundevents.state["error"],
+            "size_mb": soundevents.SIZE_MB, "credit": soundevents.CREDIT}
+
+
+@app.get("/api/sound")
+def sound_status(request: Request):
+    _admin(request)
+    return _sound_row()
+
+
+@app.post("/api/sound")
+def sound_download(request: Request):
+    _admin(request)
+    from . import soundevents
+    soundevents.start()
+    ctx.bump()
+    return _sound_row()
+
+
+@app.delete("/api/sound")
+def sound_remove(request: Request):
+    _admin(request)
+    from . import soundevents
+    try:
+        soundevents.remove()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    ctx.bump()
+    return _sound_row()
+
+
 @app.post("/webhooks/meta/deauthorize")
 @app.post("/webhooks/meta/data-deletion")
 async def meta_removal(request: Request):
@@ -2599,7 +2632,35 @@ def hook_remove(body: dict = Body(...)):
 @app.get("/api/audience")
 def audience():
     """What earlier results taught (lessons) and the comment replies waiting for a yes."""
-    return {"lessons": lessons.listing(), "replies": replies.listing()}
+    return {"lessons": lessons.listing(), "replies": replies.listing(), "remix": lessons.remixes(),
+            "ab": {**abtest.settings(), **abtest.report([p for p in posting._mine() if p["status"] == "posted"])},
+            "templates": [{"id": t["id"], "name": t["name"], "layout": t["look"]["layout"]}
+                          for t in (lambda a: a["builtin"] + a["own"])(templates.all_templates())]}
+
+
+@app.put("/api/abtest")
+def abtest_save(body: dict = Body(...)):
+    try:
+        abtest.save(bool(body.get("on")), body.get("templates") or [])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return abtest.settings()
+
+
+@app.post("/api/remix/{post_id}")
+def remix_make(post_id: str, body: dict = Body(...)):
+    _throttle("remix:" + ctx.uid(), 20, 600, "That's a lot of remixes in a short time. Wait a few minutes.")
+    try:
+        new = lessons.remix(post_id, str(body.get("hook") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"clip": new, "remix": lessons.remixes()}
+
+
+@app.delete("/api/remix/{post_id}")
+def remix_dismiss(post_id: str):
+    lessons.dismiss_remix(post_id)
+    return {"remix": lessons.remixes()}
 
 
 @app.post("/api/lessons/remove")

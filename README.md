@@ -163,6 +163,16 @@ Open a finished clip to change it. Nothing is re-made until you press **Update v
   every 30 minutes or with *Check comments now*. Nothing is posted until you press **Post**. This needs a new Google
   permission (`youtube.force-ssl`): disconnect your YouTube account and connect it again once. Untested against real
   YouTube here: the sandbox cannot reach it, so the tests use stand-ins.
+- **Sound events.** An admin can download a small sound model (28 MB, **Settings > Speech models > Sound events**).
+  Videos then mark the lines where it heard laughter, screaming, cheering, a gasp or a bang, and the AI scout is told,
+  next to the loudness and chat marks. It runs on the CPU (about 3 seconds per 10 minutes of video) and uses
+  `sherpa-onnx`, which PeakCut already installs. Without the model nothing changes. Checked against the model's own
+  sample sounds (it found the laughter and nothing else); not yet on a real stream. Videos only, not live recordings.
+- **Style test.** In **Settings > Audience**, pick 2 to 4 styles and switch the test on. New clips take turns wearing
+  each style's captions and heading (the layout and webcam stay as they are), and once each style has 5 posted clips
+  with views it shows which got more. It only advises; clips already made are never changed.
+- **Remix a hit.** When a clip does 3x or more, the AI suggests 3 other headings for it. Pick one in **Settings >
+  Audience** and a new copy is made with that heading; the original and its posts stay as they are.
 - **Handle on posted clips.** On the **Styles** page, *Handle on posted clips* puts a short line (your @handle) on the
   copy that is uploaded, chosen per account, then per platform, then the account name, then a default. The clip you
   download is never changed, the copy is made once and reused, and if making it fails the post goes out without it.
