@@ -50,8 +50,8 @@ are there, and only then offer to delete the old folder. Never delete anything w
 
 ## Rules worth knowing
 
-- **Sign-in is off by default** (`config.ACCOUNTS`): every request then belongs to one built-in owner
-  (`auth.local_user()`). With `PEAKCUT_ACCOUNTS=1` it is a normal multi-user site. Both paths are tested.
+- **Sign-in is on by default** (`config.ACCOUNTS`): it is a normal multi-user site. With `PEAKCUT_ACCOUNTS=0` every
+  request belongs to one built-in owner (`auth.local_user()`). Both paths are tested.
 - **Who is asking** always comes from the session (`ctx.uid()`), never from the request body. Background threads
   set it themselves with `ctx.as_user(...)`.
 - **Anything that changes what a user sees must call `ctx.bump()`**. The page polls `/api/sync`, which answers

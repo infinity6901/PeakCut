@@ -3,8 +3,8 @@ rem Starts PeakCut so other devices on your network (a phone, another computer) 
 rem It listens on 0.0.0.0, which means every network address of this computer. Everything else is the same as
 rem run-windows.bat, which this file calls.
 rem
-rem  - Sign-in is off by default, so ANYONE who can reach this computer on the network can use PeakCut and your AI
-rem    key. On a network you do not trust, put PEAKCUT_ACCOUNTS=1 in the .env file first.
+rem  - Sign-in is on by default, so people on the network need an account. If you put PEAKCUT_ACCOUNTS=0 in the
+rem    .env file, ANYONE who can reach this computer can use PeakCut and your AI key.
 rem  - Windows Firewall may ask whether to allow Python on private networks. Choose yes, or other devices cannot connect.
 rem  - To change the port, set PEAKCUT_PORT in .env (the default is 8765).
 setlocal

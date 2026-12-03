@@ -387,14 +387,42 @@ def download_section(url: str, out_dir: Path, stem: str, start: float, end: floa
     if exact:
         opts["force_keyframes_at_cuts"] = True
 
-    def work(x):
-        with _ydl({**opts, **x}) as ydl:
-            ydl.download([url])
+    def attempt(extra):
+        def work(x):
+            with _ydl({**opts, **extra, **x}) as ydl:
+                ydl.download([url])
+        _yt(url, work)
     began = time.time()
     log.info("Downloading %s (%.0f s to %.0f s) as %s", url, start, end, stem)
-    _yt(url, work)
+    # An exact cut re-encodes the stretch, which the video card does far faster than the processor. Each way is tried
+    # in turn, the processor (yt-dlp's own choice) last; one that fails is left out from then on, as for the clip.
+    tries = encoder_tries() if exact else [("", None)]
+    for i, (label, enc) in enumerate(tries):
+        extra = {"external_downloader_args": {"ffmpeg_o": ["-pix_fmt", enc[0], *enc[1:]]}} if enc and label != "x264" else {}
+        try:
+            attempt(extra)
+            break
+        except Exception as e:  # noqa: BLE001
+            if not extra or "exited with code" not in str(e):      # not the encoder's doing: the same for any way
+                raise
+            log.warning("Cutting %s on the video card (%s) did not work, trying the next way: %s", stem, label, str(e)[:200])
+            encoder_failed(label)
+            for f in out_dir.glob(stem + ".*"):
+                f.unlink(missing_ok=True)
     log.info("Downloaded %s in %.0f s", stem, time.time() - began)
     return _biggest(out_dir, stem)
+
+
+def encoder_tries() -> list:
+    """The ways to encode video, best first: each video card this ffmpeg has (and that has not failed), then the
+    processor. Each is (name, [pixel format, -c:v, encoder, ...])."""
+    from . import render          # here, not at the top: render itself imports this module
+    return render.encoders_to_try()
+
+
+def encoder_failed(label: str) -> None:
+    from . import render
+    render._hw_state[label] = False
 
 
 def find_offset(full: np.ndarray, part: np.ndarray, expected: float, search=20.0) -> float:

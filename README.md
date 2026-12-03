@@ -23,8 +23,9 @@ creator's live stream and clip the highlights while the stream is still running.
 - **Workspaces per creator.** Channels, clip settings, posting rules and an activity log for each creator you clip.
 - **Posting.** Connect YouTube, Instagram and TikTok in one click, then queue or auto-post finished clips, with
   spacing and daily caps (see [DEPLOY.md](DEPLOY.md#connecting-youtube-instagram-and-tiktok) for the one-time setup).
-- **No sign-in on your own computer.** It opens straight into the dashboard. On a shared server, switch accounts on
-  (`PEAKCUT_ACCOUNTS=1`) for email or Google sign-in and an admin dashboard.
+- **Sign-in is on by default**, so a copy that other people can reach is never open to them: email or Google
+  sign-in, each person sees only their own videos, and an admin dashboard. On your own computer, put
+  `PEAKCUT_ACCOUNTS=0` in `.env` to open straight into the dashboard with no sign-in.
 - **Your own AI.** Gemini, OpenAI, Grok, Groq, OpenRouter, Claude, a local model through Ollama, or anything that
   speaks the OpenAI chat format. A working AI key is needed: without one, no clips are made.
 
@@ -190,7 +191,7 @@ Everything is set through environment variables, normally in a `.env` file next 
 | Setting | What it is for |
 |---|---|
 | `PEAKCUT_AI_PROVIDER`, `PEAKCUT_AI_MODELS`, `PEAKCUT_AI_KEY` | The AI that picks clips and writes titles (or set it in the dashboard) |
-| `PEAKCUT_ACCOUNTS` | `1` makes everyone sign in. Use it on any server other people can reach |
+| `PEAKCUT_ACCOUNTS` | Everyone signs in by default. `0` turns sign-in off, only for a copy that nobody else can reach |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: Sign in with Google, and connecting YouTube |
 | `PEAKCUT_SMTP_*`, `PEAKCUT_MAIL_FROM` | Optional: confirmation and password emails |
 | `PEAKCUT_DATA` | Where videos, clips and the database are kept (default `./data`) |
@@ -199,7 +200,7 @@ Everything is set through environment variables, normally in a `.env` file next 
 
 ## Admins
 
-This only matters with accounts switched on (`PEAKCUT_ACCOUNTS=1`); without them you are the owner and can do
+This only matters with sign-in on (the default); with `PEAKCUT_ACCOUNTS=0` you are the owner and can do
 everything. An account is an admin only when the database says so. No email address is special in the code and no web request
 can change a role. Do it on the machine that runs PeakCut:
 
@@ -239,8 +240,8 @@ until there is room. (`PEAKCUT_DATA` in `.env` still works and takes priority.)
 On Windows, double-click `run-server-windows.bat` instead of `run-windows.bat`. It does the same setup, listens on
 `0.0.0.0` (all network addresses of the computer) and prints the address to open from another device on the same
 network, such as `http://192.168.1.20:8765`. Allow Python through Windows Firewall on private networks when it asks.
-Sign-in is off by default, so anyone on that network could use PeakCut and your AI key: set `PEAKCUT_ACCOUNTS=1` in
-`.env` on a network you do not trust. Elsewhere, set `PEAKCUT_HOST=0.0.0.0` yourself.
+Sign-in is on by default, so people on that network need an account. If you set `PEAKCUT_ACCOUNTS=0` in `.env`, anyone
+on that network could use PeakCut and your AI key. Elsewhere, set `PEAKCUT_HOST=0.0.0.0` yourself.
 
 ## Updating
 

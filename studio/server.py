@@ -3004,8 +3004,8 @@ def main():
     print(f"\n  PeakCut is running:  {config.PUBLIC_URL}")
     print(f"  What happens, and what fails, is written to {getattr(logs.logging.getLogger('peakcut'), 'log_file', 'the console')}\n", flush=True)
     if not config.ACCOUNTS and (config.HTTPS or config.HOST not in ("127.0.0.1", "localhost", "::1")):
-        print("  Sign-in is off, so anyone who can reach this address can use PeakCut and its AI key.\n"
-              "  On a server other people can reach, set PEAKCUT_ACCOUNTS=1 in .env.\n", flush=True)
+        print("  Sign-in is off (PEAKCUT_ACCOUNTS=0), so anyone who can reach this address can use PeakCut and its AI key.\n"
+              "  Remove that line from .env to turn sign-in back on.\n", flush=True)
     # https served by PeakCut itself (PEAKCUT_SSL_CERT and PEAKCUT_SSL_KEY): Meta only accepts https sign-in return
     # addresses, so a copy without a web server in front needs it to connect Instagram. Servers usually get https
     # from the web server in front instead.
