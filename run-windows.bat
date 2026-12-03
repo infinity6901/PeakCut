@@ -1,6 +1,8 @@
 @echo off
 rem Starts PeakCut on Windows with Python 3.12 in its own folder (.venv), so a newer Python on this computer
 rem (3.15, say) cannot break the install. The first run sets everything up; later runs just start PeakCut.
+rem Sign-in is on by default. To open straight into your dashboard on your own computer, with the videos you made before,
+rem put PEAKCUT_ACCOUNTS=0 on its own line in the .env file next to this one.
 cd /d "%~dp0"
 
 if not exist ".venv\Scripts\activate.bat" (
