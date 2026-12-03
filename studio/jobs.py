@@ -1528,6 +1528,11 @@ def _run_job(job):
                     keep.append(c)
             found = keep
         for c in found:
+            if heard_sounds:               # a laugh or a cheer still going at the end is let finish
+                try:
+                    c["end"] = soundevents.snap_end(heard_sounds, c["end"], s0, c["start"] + int(o["max_len"]))
+                except Exception:  # noqa: BLE001
+                    pass
             c.update(id=f"clip{len(job['clips']) + 1:02d}", start=round(c["start"] + shift, 2),
                      end=round(c["end"] + shift, 2), style=o["style"], layout=o["layout"],
                      captions=o.get("captions", True), status="queued", version=0)

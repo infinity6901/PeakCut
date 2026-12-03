@@ -119,6 +119,51 @@ def _find(job_id: str, clip_id: str):
     return job, clip
 
 
+def _file_accounts() -> Path:
+    return config.user_dir(ctx.uid()) / "approve_accounts.json"
+
+
+def post_accounts() -> list:
+    """The accounts a clip is queued for when it is approved (empty: approving only marks it)."""
+    try:
+        ids = json.loads(_file_accounts().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    mine = {a["id"] for a in accounts.list_accounts()}
+    return [i for i in ids if isinstance(i, str) and i in mine] if isinstance(ids, list) else []
+
+
+def set_post_accounts(ids) -> list:
+    mine = {a["id"] for a in accounts.list_accounts()}
+    keep = [i for i in dict.fromkeys(ids or []) if isinstance(i, str) and i in mine][:6]
+    f = _file_accounts()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(keep), encoding="utf-8")
+    return keep
+
+
+def apply(job: dict, clip: dict, verdict: str) -> str:
+    """Approve ("approved") or skip ("skipped") a clip, from the phone or the page. Approving keeps its heading in the
+    hook bank and, when accounts are chosen for it, puts the clip in the post queue (never twice for the same account).
+    Returns a short sentence for the person."""
+    from . import jobs, posting
+    if clip.get("status") != "done":
+        return "That clip is not finished yet."
+    clip["approval"] = verdict
+    note = ""
+    if verdict == "approved":
+        hookbank.add(clip.get("hook") or clip.get("title"), clip.get("score", 0), clip.get("category", ""), "approved")
+        ids = post_accounts()
+        if ids:
+            try:
+                made = posting.enqueue(job, clip, ids)
+                note = f" Queued for {len(made)} account(s)." if made else " Already queued."
+            except Exception as e:  # noqa: BLE001
+                note = " It could not be queued: " + str(e)[:80]
+    jobs.save(job)
+    return ("Approved." if verdict == "approved" else "Skipped.") + note
+
+
 def decide(token: str, verdict: str) -> str:
     """Apply a button press. Returns the short answer shown to the phone."""
     from . import jobs
@@ -129,11 +174,7 @@ def decide(token: str, verdict: str) -> str:
     job, clip = _find(p["job"], p["clip"])
     if not clip:
         return "That clip is gone."
-    clip["approval"] = "approved" if verdict == "ok" else "skipped"
-    jobs.save(job)
-    if verdict == "ok":
-        hookbank.add(clip.get("hook") or clip.get("title"), clip.get("score", 0), clip.get("category", ""), "approved")
-    return "Approved." if verdict == "ok" else "Skipped."
+    return apply(job, clip, "approved" if verdict == "ok" else "skipped")
 
 
 def retitle(msg_id, text: str) -> str:

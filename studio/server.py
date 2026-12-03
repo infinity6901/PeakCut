@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from . import admin as admins
 from . import campaigns, discover
 from . import account, load, shortcut, updates
-from . import (abtest, accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, hookbank, jobs, lessons, live, logs, media, niches, posting, replies,
+from . import (abtest, accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, hookbank, jobs, lessons, live, logs, media, niches, phoneapproval, posting, replies,
                profiles, render, safe, templates, transcribe, usage, vault)
 
 from . import tools as _tools  # noqa: E402
@@ -2709,11 +2709,18 @@ def clip_approval(jid: str, cid: str, body: dict = Body(...)):
     v = str(body.get("verdict") or "")
     if v not in ("approved", "skipped"):
         raise HTTPException(400, "Say approved or skipped.")
-    clip["approval"] = v
-    if v == "approved":
-        hookbank.add(clip.get("hook") or clip.get("title"), clip.get("score", 0), clip.get("category", ""), "approved")
-    jobs.save(job)
-    return jobs.public(job)
+    note = phoneapproval.apply(job, clip, v)
+    return {**jobs.public(job), "note": note}
+
+
+@app.get("/api/approve-accounts")
+def approve_accounts_get():
+    return {"accounts": phoneapproval.post_accounts()}
+
+
+@app.put("/api/approve-accounts")
+def approve_accounts_put(body: dict = Body(...)):
+    return {"accounts": phoneapproval.set_post_accounts(body.get("accounts"))}
 
 
 @app.get("/api/accounts")

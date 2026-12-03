@@ -1,4 +1,4 @@
-"""Comment reply drafts for your YouTube clips. For clips posted in the last 14 days, new top-level comments are read,
+"""Comment reply drafts for your YouTube and Instagram clips. For clips posted in the last 14 days, new top-level comments are read,
 and the AI drafts a short answer in the voice you describe (or skips spam and comments that need no answer). Nothing is
 ever posted by itself: drafts wait in Settings > Audience, and a reply goes out only when you press Post. Comments are
 untrusted text: they are shown to the AI as data and a draft with a link in it is thrown away. Stored in replies.json."""
@@ -65,7 +65,9 @@ def _prompt(title: str, comments: list, voice: str) -> str:
 
 def draft_for(post: dict, acc: dict, voice: str, comments=None) -> int:
     """New drafts for one posted video. Returns how many were made."""
-    comments = accounts.youtube_comments(acc, post["remote_id"], PER_VIDEO * 2) if comments is None else comments
+    if comments is None:
+        read = accounts.instagram_comments if post.get("platform") == "instagram" else accounts.youtube_comments
+        comments = read(acc, post["remote_id"], PER_VIDEO * 2)
     with _lock:
         d = _read()
         fresh = [c for c in comments if c["id"] not in d["seen"] and not c.get("replies")][:PER_VIDEO]
@@ -85,7 +87,7 @@ def draft_for(post: dict, acc: dict, voice: str, comments=None) -> int:
             text = clean(item.get("reply"))
             if item.get("skip") or not text:
                 continue
-            d["drafts"].append({"id": c["id"], "post": post["id"], "account": post["account"], "video": post["remote_id"],
+            d["drafts"].append({"id": c["id"], "post": post["id"], "account": post["account"], "video": post["remote_id"], "platform": post.get("platform") or "youtube",
                                 "title": str(post.get("title") or "")[:100], "author": c["author"], "comment": c["text"][:300],
                                 "reply": text, "status": "draft", "at": int(time.time())})
             made += 1
@@ -98,9 +100,11 @@ def run(posts: list) -> int:
     s = accounts.settings()
     if not s.get("replies_on"):
         return 0
-    made = 0
+    made, skip = 0, set()
     for p in posts:
-        if p.get("platform") != "youtube" or p.get("status") != "posted" or not p.get("remote_id"):
+        if p["account"] in skip:
+            continue
+        if p.get("platform") not in ("youtube", "instagram") or p.get("status") != "posted" or not p.get("remote_id"):
             continue
         if time.time() - (p.get("posted_at") or 0) > WINDOW_DAYS * 86400:
             continue
@@ -112,7 +116,7 @@ def run(posts: list) -> int:
         except Exception as e:  # noqa: BLE001
             log.warning("replies: %s", str(e)[:150])
             if "connect it again" in str(e):
-                break                      # the account lacks the permission: no point asking for every video
+                skip.add(p["account"])     # the account lacks the permission: no point asking for each of its videos
     return made
 
 
@@ -152,7 +156,7 @@ def post(draft_id: str) -> None:
     acc = accounts.get(x["account"])
     if not acc:
         raise ValueError("The account this clip was posted from is no longer connected.")
-    accounts.youtube_reply(acc, x["id"], x["reply"])
+    (accounts.instagram_reply if x.get("platform") == "instagram" else accounts.youtube_reply)(acc, x["id"], x["reply"])
     with _lock:
         d, x = _get(draft_id)
         x["status"] = "posted"

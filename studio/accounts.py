@@ -31,7 +31,7 @@ YT_SCOPES = ("https://www.googleapis.com/auth/youtube.upload https://www.googlea
 IG = "https://graph.instagram.com"
 FB = "https://graph.facebook.com/v21.0"      # Instagram through Facebook login lives here
 IG_UPLOAD = "https://rupload.facebook.com/ig-api-upload/v21.0"
-IG_SCOPES = "instagram_business_basic,instagram_business_content_publish"
+IG_SCOPES = "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments"
 TT = "https://open.tiktokapis.com/v2"
 TT_SCOPES = "user.info.basic,video.publish"
 PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok"}
@@ -793,6 +793,35 @@ def instagram_upload(acc, path: Path, caption: str, job_id: str = ""):
     except Exception:  # noqa: BLE001
         pass
     return pub["id"], link
+
+
+def _ig_comment_error(e: PostError) -> ValueError:
+    text = str(e)
+    if "permission" in text.lower() or "scope" in text.lower() or "(10)" in text or "(200)" in text or " (403)" in text or " (400)" in text:
+        return ValueError("Instagram did not allow this. Disconnect the account and connect it again so PeakCut may read and answer comments "
+                          "(with Facebook login, the app also needs the instagram_manage_comments permission).")
+    return ValueError(text[:200])
+
+
+def instagram_comments(acc, media_id: str, limit: int = 20) -> list:
+    """Top-level comments on a post, newest first, in the same shape as youtube_comments."""
+    try:
+        r = _check(httpx.get(f"{_ig_host(acc)}/{media_id}/comments",
+                             params={"fields": "id,text,username,replies{id}", "limit": max(1, min(50, limit))},
+                             headers={"Authorization": f"Bearer {_ig_token(acc)}"}, timeout=30), "Reading Instagram comments").json()
+    except PostError as e:
+        raise _ig_comment_error(e) from None
+    return [{"id": str(c.get("id") or ""), "author": str(c.get("username") or "")[:60], "text": str(c.get("text") or "")[:500],
+             "replies": len((c.get("replies") or {}).get("data") or [])} for c in r.get("data", []) if c.get("id") and c.get("text")]
+
+
+def instagram_reply(acc, comment_id: str, text: str) -> str:
+    try:
+        r = _check(httpx.post(f"{_ig_host(acc)}/{comment_id}/replies", data={"message": text[:300]},
+                              headers={"Authorization": f"Bearer {_ig_token(acc)}"}, timeout=30), "Replying on Instagram").json()
+    except PostError as e:
+        raise _ig_comment_error(e) from None
+    return str(r.get("id") or "")
 
 
 def instagram_views(acc, media_id: str):

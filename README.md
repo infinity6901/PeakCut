@@ -147,9 +147,10 @@ Open a finished clip to change it. Nothing is re-made until you press **Update v
 - **Approve from your phone.** In **Settings > Phone**, add a Telegram bot token (make one with @BotFather, send it a
   message) and your chat id, and switch on *Send every finished clip to my phone*. Each clip arrives with **Approve**
   and **Skip** buttons; reply to it with some words to change its title. Only your chat is obeyed. Approving does not
-  post anything; it marks the clip and saves its heading to the hook bank. Clips over 50 MB arrive as a message only.
+  post anything; it marks the clip and saves its heading to the hook bank. Clips over 50 MB arrive as a message only. Under *When I approve a clip, also queue it for* you can pick accounts: Approve then also puts the clip in the post queue for them (the Approve and Skip buttons are on every clip card in the page too).
   Telegram is checked every 8 seconds, and one bot should serve one PeakCut. Untested against real Telegram here:
   the sandbox cannot reach it, so the tests use a stand-in.
+- **Daily summary** (Telegram/Discord, same hour as before) now also says the best clip of the day, how many clips wait for Approve or Skip, hits with new headings, reply drafts waiting and any new lesson.
 - **Hook bank.** Headings of approved clips are kept (up to 60, in **Settings > Phone**, where you can remove them).
   A few are shown to the AI when it looks for clips, as examples of the style you like, never to copy.
 - **Search tags and a pinned comment.** Each clip now also gets 6 to 10 search phrases and a one-line question for the
@@ -158,16 +159,16 @@ Open a finished clip to change it. Nothing is re-made until you press **Update v
   with the middle of that account's last 10 posts. 3x or more is a hit and its heading goes to the hook bank; half or
   less is a flop and the AI writes one short, testable lesson from it. Up to 5 lessons are shown to the AI when it looks
   for clips, as hints and never rules. See and remove them in **Settings > Audience**. Needs at least 3 earlier posts.
-- **Comment reply drafts.** Switch on *Draft replies to comments* in **Settings > Audience** and describe how you talk.
+- **Comment reply drafts (YouTube and Instagram).** Switch on *Draft replies to comments* in **Settings > Audience** and describe how you talk.
   New comments on YouTube clips from the last 14 days get a short drafted answer (spam and links are skipped), checked
   every 30 minutes or with *Check comments now*. Nothing is posted until you press **Post**. This needs a new Google
-  permission (`youtube.force-ssl`): disconnect your YouTube account and connect it again once. Untested against real
+  permission (`youtube.force-ssl` for YouTube, `instagram_business_manage_comments` for Instagram; with Facebook login also `instagram_manage_comments` on the app): disconnect the account and connect it again once. TikTok has no comment API for posting apps, so it is not covered. Untested against real
   YouTube here: the sandbox cannot reach it, so the tests use stand-ins.
 - **Sound events.** An admin can download a small sound model (28 MB, **Settings > Speech models > Sound events**).
   Videos then mark the lines where it heard laughter, screaming, cheering, a gasp or a bang, and the AI scout is told,
   next to the loudness and chat marks. It runs on the CPU (about 3 seconds per 10 minutes of video) and uses
   `sherpa-onnx`, which PeakCut already installs. Without the model nothing changes. Checked against the model's own
-  sample sounds (it found the laughter and nothing else); not yet on a real stream. Videos only, not live recordings.
+  sample sounds (it found the laughter and nothing else); not yet on a real stream. Clips that would be cut while a laugh, cheer or scream is still going are let finish (up to 4 seconds longer, never past the longest clip length you set). Videos only, not live recordings.
 - **Style test.** In **Settings > Audience**, pick 2 to 4 styles and switch the test on. New clips take turns wearing
   each style's captions and heading (the layout and webcam stay as they are), and once each style has 5 posted clips
   with views it shows which got more. It only advises; clips already made are never changed.
