@@ -76,7 +76,7 @@ t0 = time.time()
 jobs._wait_for_clips(job, futures, began, 2)
 took = time.time() - t0
 check("the video stops waiting for a clip that hangs", took < 10)
-check("the hung clip is marked as failed, with what to do", (clips[1]["status"], "re-make" in clips[1].get("error", "")), ("error", True))
+check("the hung clip is marked as failed, with what to do", (clips[1]["status"], "Make again" in clips[1].get("error", "")), ("error", True))
 check("every other clip is finished", [c["status"] for c in clips if c["id"] != "clip02"], ["done", "done", "done"])
 release.set(); pool.shutdown(wait=True)
 
@@ -109,9 +109,12 @@ check("without punctuation, a pause counts as the end of a sentence", any(abs(e 
 import numpy as np
 db = np.zeros(30); db[13] = 9.0
 brain.ask_ai = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("The AI is not set up on this server."))
-clips, info = brain.find_clips(w, db, 30.0, max_clips=1, min_len=8, max_len=14, log=lambda m: None)
-ends = brain.sentence_ends(w)
-check("with no AI, a clip picked by loudness still ends on a sentence end", len(clips) == 1 and any(0 <= clips[0]["end"] - x <= 0.4 for x in ends))
+try:
+    brain.find_clips(w, db, 30.0, max_clips=1, min_len=8, max_len=14, log=lambda m: None)
+    got = "clips"
+except brain.NoAI:
+    got = "refused"
+check("with no AI, nothing is picked from the sound", got == "refused")
 
 print("ALL PASSED" if not fails else f"{len(fails)} failed")
 import shutil; shutil.rmtree(os.environ["PEAKCUT_DATA"], ignore_errors=True)

@@ -7,11 +7,14 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
+import sys
 import re
 import shutil
 import threading
 import time
+import traceback
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -22,9 +25,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import admin as admins
-from . import account, load
-from . import (accounts, ai, alerts, auth, brain, config, creators, ctx, db, jobs, live, media, posting,
-               profiles, render, safe, transcribe, usage)
+from . import campaigns, discover
+from . import account, load, shortcut, updates
+from . import (accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, jobs, live, logs, media, posting,
+               profiles, render, safe, templates, transcribe, usage, vault)
 
 from . import tools as _tools  # noqa: E402
 
@@ -38,9 +42,10 @@ def _quiet(fn):
 
 app = FastAPI(title="PeakCut", docs_url=None, redoc_url=None, openapi_url=None)
 WEB = config.ROOT / "web"
-OPEN = ("/api/auth/", "/pub/", "/api/public", "/auth/google/", "/auth/verify", "/brand/", "/assets/", "/healthz", "/favicon.ico", "/robots.txt", "/sitemap.xml")
+OPEN = ("/api/auth/", "/pub/", "/api/public", "/auth/google/", "/auth/verify", "/brand/", "/assets/", "/webhooks/meta/", "/healthz", "/favicon.ico", "/robots.txt", "/sitemap.xml")
 PAGES = {"/": "landing.html", "/login": "auth.html", "/signup": "auth.html", "/reset": "reset.html",
-         "/privacy": "legal.html", "/terms": "legal.html", "/acceptable-use": "legal.html"}
+         "/privacy": "legal.html", "/terms": "legal.html", "/acceptable-use": "legal.html",
+         "/data-deletion": "legal.html"}
 VIDEO_TYPES = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".ts", ".flv"}
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; "
@@ -57,15 +62,46 @@ async def _more_threads():
     anyio.to_thread.current_default_thread_limiter().total_tokens = int(config.env("PEAKCUT_REQUEST_THREADS", "64"))
 
 
+def _tell_release():
+    """Every account that existed before this start gets one bell notice about the new release (once: its ref is
+    the release). Pages opened before the update show it too, as their usual notice pop-up, and its link reloads
+    the page onto the new version."""
+    from . import notices
+    time.sleep(20)
+    try:
+        with db.engine.connect() as c:
+            ids = [r[0] for r in c.execute(sa.select(db.users.c.id).where(db.users.c.disabled == sa.false(), db.users.c.created_at < STARTED))]
+        for uid in ids:
+            notices.add(uid, "update", "PeakCut has been updated", "Tap to see what's new.", "/whats-new", ref="release:" + config.RELEASE)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+
+
+STARTED = time.time()
+
+
+@app.get("/whats-new")
+def whats_new_page():
+    """A full page load onto the new version, then its updates (a page from before the update follows this link)."""
+    return RedirectResponse("/app/updates", 303)
+
+
 @app.on_event("startup")
 def _startup():
+    logs.setup()
     db.init()
+    if config.RELEASE_NOTICE:
+        threading.Thread(target=_tell_release, daemon=True).start()
     for f in (config.TMP_DIR / "uploads").glob("*"):      # uploads cut short by a restart
         try:
             f.unlink()
         except OSError:
             pass
     render.install_fonts()
+    try:
+        accounts.seal_existing()      # secrets an older version saved as plain text are locked now (studio/vault.py)
+    except Exception as e:  # noqa: BLE001 - never stops the server from starting
+        print(f"  Could not lock saved secrets: {e}", flush=True)
     if _tools.missing():
         print("\n  " + _tools.HELP + "\n", flush=True)
     if not transcribe.REMOTE and config.env("PEAKCUT_FETCH_MODEL", "1") != "0":     # the speech model: fetched now, in the background, if it was never downloaded
@@ -74,8 +110,9 @@ def _startup():
     jobs.start()
     live.start()
     posting.start()
-    from . import updates
-    updates.start()                  # looks for a newer PeakCut every minute, in the background
+    updates.note_version(used_before=any(config.USERS_DIR.glob("*/*")))
+    updates.start(idle=_nothing_running)   # looks for a newer PeakCut every minute, in the background
+    discover.warm_up()
 
 
 # ================================================================ the gate: who is asking, and are they allowed
@@ -105,9 +142,16 @@ class Gate:
             piece = method == "PUT" and path.startswith("/api/upload/")
             cap = ((min(config.MAX_UPLOAD_MB, config.UPLOAD_PART_MB) if piece else config.MAX_UPLOAD_MB) + 8) * 1024 * 1024 \
                 if path == "/api/upload" or piece else 256 * 1024
+            if method == "POST" and path.startswith("/api/studio/"):
+                cap = 26 * 1024 * 1024
+            if method == "POST" and path == "/api/watermark":
+                cap = 6 * 1024 * 1024
+            if method == "POST" and path.endswith("/logo") and path.startswith(("/api/my-campaigns/", "/api/creators/")):
+                cap = 26 * 1024 * 1024          # a campaign's logo: a picture, a GIF or a short video (MAX_LOGO_MB)
             try:
                 if int(req.headers.get("content-length") or 0) > cap:
-                    return await deny(413, f"That file is too big. The limit is {config.MAX_UPLOAD_MB} MB." if path == "/api/upload" else "That request is too large.")
+                    return await deny(413, f"That file is too big. The limit is {config.MAX_UPLOAD_MB} MB." if path == "/api/upload"
+                                      else "That logo is too big. The limit is 25 MB." if path.endswith("/logo") else "That request is too large.")
             except ValueError:
                 return await deny(400, "Bad request.")
             seen, inner_receive = 0, receive
@@ -151,6 +195,14 @@ class Gate:
             if path == "/app" or path.startswith("/app/"):
                 return await deny(401, "", redirect="/login")
             return await deny(401, "Please sign in.")
+        if user and not user.is_admin and not admin_area and not await run_in_threadpool(_confirmed, user.id):
+            # an account whose email is not confirmed yet gets nowhere: the app sends it back to sign in, where it
+            # is told to confirm; the rest answers "confirm your email first"
+            if path == "/app" or path.startswith("/app/"):
+                return await deny(303, "", redirect="/login?confirm=1")
+            if not is_open:
+                return await deny(403, "Confirm your email first. We sent you a link.")
+            user = None if path in ("/login", "/signup") else user
         if user and path in ("/login", "/signup"):
             return await deny(303, "", redirect="/app")
         scope.setdefault("state", {})["user"] = user
@@ -227,6 +279,34 @@ class Compress:
 
 
 app.add_middleware(Compress)
+
+
+class HeadAsGet:
+    """HEAD is answered like GET without the body. Without this every page said 405 to HEAD, and site checkers
+    (Google's app verification among them) read that as "the home page is unresponsive"."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "") if scope["type"] == "http" else ""
+        if scope["type"] != "http" or scope.get("method") != "HEAD" or path.startswith(("/api/", "/oauth/", "/logout")):
+            return await self.app(scope, receive, send)      # pages only: a HEAD never starts a sign-in or an action
+        done = False
+
+        async def headers_only(msg):
+            nonlocal done
+            if msg["type"] == "http.response.start":
+                await send(msg)
+            elif msg["type"] == "http.response.body" and not done:
+                if not msg.get("more_body"):
+                    done = True
+                    await send({"type": "http.response.body", "body": b"", "more_body": False})
+            else:
+                await send(msg)
+        await self.app(dict(scope, method="GET"), receive, headers_only)
+
+
+app.add_middleware(HeadAsGet)
 
 
 # Cloudflare's published address ranges (cloudflare.com/ips). PEAKCUT_CDN_RANGES replaces them if they ever change.
@@ -332,6 +412,13 @@ def _me(request: Request):
     return request.state.user
 
 
+def _confirmed(uid: str) -> bool:
+    try:
+        return auth.is_verified(uid)
+    except Exception:  # noqa: BLE001 - can't tell right now: let them in rather than lock everyone out
+        return True
+
+
 def _admin(request: Request):
     """The signed-in admin, read from the database for this very request. Anyone else gets "not found"."""
     u = getattr(request.state, "user", None)
@@ -401,12 +488,14 @@ LEGAL = {
     "privacy": ("Privacy Policy", "How PeakCut collects, uses and protects your data, including Google user data, cookies and your privacy rights."),
     "terms": ("Terms of Service", "The terms for using PeakCut, the AI clipping tool for streams and videos: accounts, availability and liability."),
     "acceptable-use": ("Acceptable Use Policy", "What you may and may not do with PeakCut, the AI stream clipping tool."),
+    "data-deletion": ("Data deletion", "How to remove your connected accounts and delete your PeakCut data."),
 }
 
 
 @app.get("/privacy")
 @app.get("/terms")
 @app.get("/acceptable-use")
+@app.get("/data-deletion")
 def legal_page(request: Request):
     """Public, so Google's app review (and anyone) can read them. Business name, law and contact come from settings."""
     import html as _h
@@ -420,7 +509,7 @@ def legal_page(request: Request):
            else "the laws of the country where PeakCut's operator is established")
     out = (_LEGAL_HTML or (WEB / "legal.html").read_text(encoding="utf-8"))
     for k, v in {"{{CONTACT}}": who, "{{PAGE}}": page, "{{PAGE_PATH}}": page, "{{SITE}}": _h.escape(config.PUBLIC_URL),
-                 "{{NAME}}": name, "{{LAW}}": law, "{{TITLE}}": title, "{{DESC}}": desc}.items():
+                 "{{NAME}}": name, "{{LAW}}": law, "{{TITLE}}": title, "{{DESC}}": desc, "{{EXPIRY}}": ""}.items():
         out = out.replace(k, v)
     return HTMLResponse(out, headers={"Cache-Control": "public, max-age=3600"})
 
@@ -442,10 +531,77 @@ def admin_page(request: Request, rest: str = ""):
     return _page("admin.html")
 
 
+def _nothing_running() -> bool:
+    """No recording, video, clip or upload in progress: a safe moment to restart for an update."""
+    if live.active():
+        return False
+    for j in jobs.all_jobs():
+        if j["status"] in ("queued", "running") or any(k.get("status") in ("queued", "rendering") for k in j.get("clips", [])):
+            return False
+    try:
+        return not any(time.time() - f.stat().st_mtime < 120 for f in (config.TMP_DIR / "uploads").rglob("*"))
+    except OSError:
+        return True
+
+
+# ---------------------------------------------------------------- PeakCut as an app: an icon to open it, and closing it
+def _own_computer(request: Request):
+    _admin(request)
+    if config.ACCOUNTS or not _on_this_computer(request) or Path("/.dockerenv").exists():
+        raise HTTPException(409, "This only works on the computer PeakCut runs on.")
+
+
+@app.post("/api/app/shortcut")
+def app_shortcut(request: Request):
+    _own_computer(request)
+    try:
+        return {"made": shortcut.create(config.PORT)}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)[:200] or "The icon couldn't be made.")
+
+
+@app.post("/api/app/quit")
+def app_quit(request: Request):
+    _own_computer(request)
+    if not _nothing_running():
+        raise HTTPException(409, "Something is still recording or being made. Stop it, or wait for it to finish.")
+    threading.Timer(1.0, os._exit, args=(0,)).start()
+    return {"ok": True}
+
+
+@app.post("/api/update/install")
+def update_install(request: Request):
+    _admin(request)
+    ok, why = updates.can_install()
+    if not ok:
+        raise HTTPException(409, why)
+    updates.install_soon()
+    return updates.state()
+
+
+@app.put("/api/update/auto")
+def update_auto(request: Request, body: dict = Body(...)):
+    _admin(request)
+    updates.set_auto(bool(body.get("on")))
+    return updates.state()
+
+
+@app.get("/api/update")
+def update_get(request: Request):
+    _admin(request)
+    return {**updates.state(), "found": updates.latest(), "upstream": updates.latest_upstream(), "upstream_repo": updates.UPSTREAM if updates.WATCH else ""}
+
+
 @app.get("/healthz")
-def healthz():
+def healthz(request: Request):
     with db.engine.connect() as c:
         c.execute(sa.text("select 1"))
+    # From inside the server only (no proxy in between): what is running, so a restart is never done blind. Loading
+    # the job files in another process can't tell: it reads every live recording as already paused.
+    if request.client and request.client.host in ("127.0.0.1", "::1") and not request.headers.get("x-forwarded-for"):
+        busy = [j for j in jobs.all_jobs() if j["status"] in ("queued", "running")]
+        return {"ok": True, "live": len(live.active()), "videos": len(busy),
+                "clips_waiting": sum(1 for j in jobs.all_jobs() for k in j.get("clips", []) if k.get("status") in ("queued", "rendering"))}
     return {"ok": True}
 
 
@@ -491,6 +647,7 @@ def signup(request: Request, body: dict = Body(...)):
         raise HTTPException(400, str(e))
     if not auth.is_verified(user.id):
         auth.send_verify(user)
+        return {"confirm": True, "email": user.email}        # not signed in: the email has to be confirmed first
     return _signed_in(request, user, first)
 
 
@@ -514,8 +671,8 @@ def verify_email(request: Request, t: str = ""):
     try:
         auth.verify_link(t)
     except auth.AuthError as e:
-        return RedirectResponse("/app?verify_error=" + quote(str(e)), status_code=303)
-    return RedirectResponse("/app?verified=1", status_code=303)
+        return RedirectResponse("/login?verify_error=" + quote(str(e)), status_code=303)
+    return RedirectResponse("/login?verified=1", status_code=303)
 
 
 @app.post("/api/auth/forgot")
@@ -550,6 +707,13 @@ def login(request: Request, body: dict = Body(...)):
         user = auth.login(email, str(body.get("password", "")))
     except auth.AuthError as e:
         raise HTTPException(400, str(e))
+    if not user.is_admin and not _confirmed(user.id):
+        try:                                            # a fresh link, a few at most
+            auth.throttle("verify:" + user.id, 3, 900)
+            auth.send_verify(user)
+        except auth.AuthError:
+            pass
+        return JSONResponse({"confirm": True, "email": user.email}, status_code=403)
     return _signed_in(request, user, False)
 
 
@@ -606,18 +770,62 @@ def google_callback(request: Request, code: str = "", state: str = "", error: st
 @app.get("/api/status")
 def status(request: Request):
     from . import notices
-    from . import updates
     me_ = _me(request)
-    return {"user": auth.public(me_), "update": updates.latest() if me_.is_admin else None, "accounts": config.ACCOUNTS, "disk_full": load.disk_full(), "no_ffmpeg": bool(_tools.missing()), "links": {"repo": config.REPO_URL, "follow": config.FOLLOW_URL}, "ai": usage.brief(), "unread": notices.unread(),
-            "tour": not accounts.settings()["tour_done"],
-            "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) for p in accounts.PLATFORM_NAMES}, "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
-            "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS, "speech": _speech_brief()}
+    return {"user": auth.public(me_), "update": updates.latest() if me_.is_admin else None, "upstream": updates.latest_upstream() if me_.is_admin else None, "updater": updates.state() if me_.is_admin and (updates.latest() or updates.auto_on()) else None,
+            "updated": updates.updated() if me_.is_admin else None, "accounts": config.ACCOUNTS, "disk_full": load.disk_full(), "no_ffmpeg": bool(_tools.missing()), "links": {"repo": config.REPO_URL, "follow": config.FOLLOW_URL}, "ai": usage.brief(), "unread": notices.unread(),
+            "tour": not accounts.settings()["tour_done"], "ask_rating": _ask_rating(),
+            "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) and (accounts.app_open(p) or bool(getattr(me_, "is_admin", False))) for p in accounts.PLATFORM_NAMES}, "open": {p: accounts.can_connect(p) and accounts.app_open(p) for p in accounts.PLATFORM_NAMES}, "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
+            "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS, "speech": _speech_brief(),
+            "cap_langs": brain.CAP_LANGS,
+            "waiting_posts": posting.waiting(), "posted_posts": posting.posted(), "release": config.RELEASE}
 
 
 def _speech_brief() -> dict:
     """Which spoken languages can be transcribed here: for the language choice when adding a video."""
     from . import fetch_model
     return {k: {"label": m[0], "size_mb": m[3], "state": fetch_model.status(k)} for k, m in fetch_model.MODELS.items()}
+
+
+def _ask_rating() -> bool:
+    """Ask for stars once, after someone's 5th finished clip. Only on a site with accounts: on your own computer
+    there is nobody else to tell."""
+    if not config.ACCOUNTS or accounts.settings().get("rated"):
+        return False
+    try:
+        return sum(1 for j in jobs.list_jobs() for k in j.get("clips", []) if k.get("status") == "done") >= 5
+    except Exception:  # noqa: BLE001
+        return False
+
+
+@app.post("/api/rating")
+def send_rating(request: Request, body: dict = Body(...)):
+    from . import feedback
+    u = _me(request)
+    try:
+        auth.throttle("rating:" + u.id, 10, 3600)
+        if body.get("skip"):
+            accounts.save_settings({"rated": True})
+            return {"ok": True}
+        out = feedback.rate(u.id, body.get("stars", 0))
+        accounts.save_settings({"rated": True})
+        return out
+    except (feedback.Refused, ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    except auth.AuthError as e:
+        raise HTTPException(429, str(e))
+
+
+@app.post("/api/rating/{fid}")
+def send_rating_more(request: Request, fid: int, body: dict = Body(...)):
+    from . import feedback
+    u = _me(request)
+    try:
+        auth.throttle("rating:" + u.id, 10, 3600)
+        return {"ok": feedback.rate_more(u.id, fid, body.get("reasons") or [], str(body.get("text", "")))}
+    except feedback.Refused as e:
+        raise HTTPException(400, str(e))
+    except auth.AuthError as e:
+        raise HTTPException(429, str(e))
 
 
 # ================================================================ videos
@@ -746,21 +954,28 @@ def link_preview(request: Request, url: str = ""):
         raise HTTPException(422, "Couldn't open that video. Check the link is public and complete.")
 
 
+def _need_ai():
+    """No working AI key, no clipping."""
+    try:
+        brain.require_ai()
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
 @app.post("/api/jobs")
 def create_from_link(body: dict = Body(...)):
     _need_verified()
     _quota()
+    _need_ai()                                   # no working AI key, no clipping
     _throttle("newjob:" + ctx.uid(), 30, 600)
     url = str(body.get("url", "")).strip()[:500]
     if not media.site_allowed(url):
         raise HTTPException(400, "Paste a full link to a YouTube, Twitch or Kick video.")
-    try:
-        media.check_youtube(url)          # YouTube is refusing us right now: say so, rather than queue a job that fails
-    except media.YouTubeBlocked as e:
-        raise HTTPException(503, str(e))
+    # even while YouTube is refusing us the video is queued: if it can't be fetched, its row offers the one-click
+    # download and upload instead of an error
     creator = str(body.get("creator") or "") or None
     if creator and not creators.get(creator):
-        raise HTTPException(404, "No such creator")
+        raise HTTPException(404, "No such streamer")
     try:
         with _create_lock:
             _job_slots()
@@ -770,22 +985,40 @@ def create_from_link(body: dict = Body(...)):
     seen = media._PREVIEWS.get(url)  # already looked up while the user was typing: show it straight away
     if seen:
         job.update(title=seen["title"], uploader=seen["uploader"], duration=seen["duration"])
-        if media.save_thumb(jobs.job_dir(job["id"]), url=url):
-            job["thumb"] = True
         jobs.save(job)
+        uid, jid = ctx.uid(), job["id"]
+
+        def thumb():                 # its picture is fetched after answering, so the page gets its card at once
+            with ctx.as_user(uid):
+                j = jobs.get(jid)
+                if j and media.save_thumb(jobs.job_dir(jid), url=url):
+                    j["thumb"] = True
+                    jobs.save(j)
+        threading.Thread(target=thumb, daemon=True).start()
     return jobs.public(job)
+
+
+def _upload_name(raw) -> tuple:
+    """A safe file name for an upload, and its type. Long names (downloaders make them long) are shortened in the
+    middle, never at the end, so ".mp4" survives; a name with no ending at all is taken as mp4 (the file itself is
+    checked when it is opened)."""
+    name = re.sub(r"[^\w.\- ]", "_", Path(str(raw or "") or "video.mp4").name) or "video.mp4"
+    stem, ext = Path(name).stem, Path(name).suffix.lower()
+    if not ext or not re.fullmatch(r"\.[a-z0-9]{2,4}", ext):
+        stem, ext = name, ".mp4"
+    return (stem[:110].rstrip(" .") or "video") + ext, ext
 
 
 @app.post("/api/upload")
 def create_from_file(file: UploadFile = File(...), options: str = Form("{}"), creator: str = Form("")):
     _need_verified()
+    _need_ai()
     _job_slots()
-    name = re.sub(r"[^\w.\- ]", "_", Path(file.filename or "video.mp4").name)[:120]
-    ext = Path(name).suffix.lower()
+    name, ext = _upload_name(file.filename)
     if ext not in VIDEO_TYPES:
         raise HTTPException(400, "Upload a video file (mp4, mov, mkv or webm).")
     if creator and not creators.get(creator):
-        raise HTTPException(404, "No such creator")
+        raise HTTPException(404, "No such streamer")
     try:
         opts = json.loads(options)
         opts = opts if isinstance(opts, dict) else {}
@@ -882,9 +1115,9 @@ def upload_start(body: dict = Body(...)):
     _need_verified()
     _job_slots()
     _quota()
+    _need_ai()                                   # no working AI key, no clipping
     _throttle("upstart:" + ctx.uid(), 30, 600)
-    name = re.sub(r"[^\w.\- ]", "_", Path(str(body.get("name") or "video.mp4")).name)[:120]
-    ext = Path(name).suffix.lower()
+    name, ext = _upload_name(body.get("name"))
     if ext not in VIDEO_TYPES:
         raise HTTPException(400, "Upload a video file (mp4, mov, mkv or webm).")
     size = body.get("size")
@@ -896,17 +1129,24 @@ def upload_start(body: dict = Body(...)):
         raise HTTPException(507, "There isn't room for this file in your storage. Delete some older videos to make room.")
     creator = str(body.get("creator") or "")
     if creator and not creators.get(creator):
-        raise HTTPException(404, "No such creator")
+        raise HTTPException(404, "No such streamer")
     opts = body.get("options") if isinstance(body.get("options"), dict) else {}
     try:
         jobs.clean_options(opts)                 # refused now rather than after the whole file has been sent
     except (ValueError, TypeError):
         raise HTTPException(400, "Those options aren't valid.")
     _up_sweep()
+    # Only uploads still moving count. One that got no piece for 15 minutes was abandoned (tab closed, page reloaded,
+    # browser froze before the last step): it is dropped here, or it would block new uploads for hours.
     mine = 0
     for d in _up_root().glob("up-*"):
         try:
-            mine += json.loads((d / "meta.json").read_text(encoding="utf-8")).get("user") == ctx.uid()
+            if json.loads((d / "meta.json").read_text(encoding="utf-8")).get("user") != ctx.uid():
+                continue
+            if time.time() - max(f.stat().st_mtime for f in [d, *d.iterdir()]) > 15 * 60:
+                shutil.rmtree(d, ignore_errors=True)
+            else:
+                mine += 1
         except (OSError, ValueError):
             pass
     if mine >= config.MAX_ACTIVE_JOBS_PER_USER:
@@ -989,6 +1229,43 @@ def upload_cancel(upid: str):
     return {"ok": True}
 
 
+@app.post("/api/jobs/{jid}/cancel")
+def cancel_job(jid: str):
+    job = jobs.get(jid)
+    if not job:
+        raise HTTPException(404, "No such video")
+    try:
+        return jobs.public(jobs.cancel(job))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/jobs/{jid}/clip-anyway")
+def clip_anyway(jid: str):
+    """The AI found nothing clip-worthy: look again, and this time take the best moments there are. The transcript
+    is reused; only the AI looks again."""
+    job = jobs.get(jid)
+    if not job:
+        raise HTTPException(404, "No such video")
+    if job.get("kind") == "live":
+        raise HTTPException(400, "For live recordings, use Clip now while it is recording.")
+    if job["status"] in ("queued", "running", "live"):
+        raise HTTPException(400, "This video is still being worked on.")
+    if any(c.get("status") == "done" for c in job.get("clips", [])):
+        raise HTTPException(400, "This video already has clips.")
+    if not (jobs.job_dir(jid) / "words.json").is_file():
+        raise HTTPException(400, "This video has no transcript to look at again. Add it again to make clips.")
+    if (job.get("source") or {}).get("type") != "url" and not jobs._source_files(job):
+        raise HTTPException(400, "The original upload is no longer on our server. Upload the video again to clip it.")
+    _job_slots()
+    _need_ai()
+    job["options"]["force"] = True
+    job.update(status="queued", stage="Waiting to look again", progress=0.0, error=None)
+    jobs.enqueue(job)
+    creators.log(job["creator"], f"Clip anyway asked for: {job.get('title') or 'a video'}") if job.get("creator") else None
+    return jobs.public(job)
+
+
 @app.post("/api/jobs/{jid}/clips/{cid}/render")
 def rerender(jid: str, cid: str, body: dict = Body(...)):
     job = _job_or_404(jid)
@@ -1011,6 +1288,60 @@ def _clip_or_404(jid: str, cid: str):
     if not clip:
         raise HTTPException(404, "No such clip")
     return job, clip
+
+
+# ---------------------------------------------------------------- the filmstrip behind the trim handles
+STRIP_FRAMES = 12
+
+
+def _strip_source(job, clip):
+    """(file, its start on the video's clock, its end): where pictures for this clip can be taken from."""
+    if clip.get("src") and Path(clip["src"]).is_file():
+        lo = float(clip.get("src_offset") or 0.0)
+        return Path(clip["src"]), lo, float(clip.get("src_end") or job.get("duration") or clip["end"])
+    sp = job.get("source_path")
+    if sp and Path(sp).is_file():
+        return Path(sp), 0.0, float(job.get("duration") or clip["end"])
+    return None, 0.0, 0.0
+
+
+@app.get("/api/jobs/{jid}/clips/{cid}/trim")
+def clip_trim_range(jid: str, cid: str):
+    """How far this clip can be moved: the stretch of the video that is still kept."""
+    job, clip = _clip_or_404(jid, cid)
+    f, lo, hi = _strip_source(job, clip)
+    return {"ok": bool(f), "lo": round(lo, 2), "hi": round(hi, 2)}
+
+
+@app.get("/api/jobs/{jid}/clips/{cid}/strip.jpg")
+def clip_strip(jid: str, cid: str, a: float = 0.0, b: float = 0.0):
+    """One picture of small frames side by side, from second `a` to `b` of the video."""
+    job, clip = _clip_or_404(jid, cid)
+    f, lo, hi = _strip_source(job, clip)
+    if not f:
+        raise HTTPException(404, "The original video is no longer kept.")
+    if not (math.isfinite(a) and math.isfinite(b)):
+        raise HTTPException(400, "Choose a stretch between 1 and 300 seconds.")
+    a, b = max(lo, a), min(hi, b)
+    if b - a < 1 or b - a > 300:
+        raise HTTPException(400, "Choose a stretch between 1 and 300 seconds.")
+    out = Path(job["dir"]) / "clips" / f"strip-{cid}-{int(a * 10)}-{int(b * 10)}.jpg"
+    if not out.is_file():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        for old in out.parent.glob(f"strip-{cid}-*.jpg"):      # one filmstrip per clip is kept
+            old.unlink(missing_ok=True)
+        tmp = out.with_suffix(".part.jpg")
+        cmd = ["ffmpeg", "-v", "error", "-y", "-ss", f"{a - lo:.2f}", "-t", f"{b - a:.2f}", "-i", str(f), "-an",
+               "-vf", f"fps={STRIP_FRAMES / (b - a):.5f},scale=-2:120,tile={STRIP_FRAMES}x1", "-frames:v", "1", "-q:v", "6", str(tmp)]
+        try:
+            media.run(cmd, timeout=90)
+        except Exception:  # noqa: BLE001
+            tmp.unlink(missing_ok=True)
+            raise HTTPException(500, "The pictures could not be made.")
+        if not tmp.is_file():
+            raise HTTPException(500, "The pictures could not be made.")
+        tmp.replace(out)
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
 
 
 @app.put("/api/jobs/{jid}/clips/{cid}/text")
@@ -1040,13 +1371,41 @@ def clip_write(jid: str, cid: str):
         raise HTTPException(503, str(e))
 
 
+@app.patch("/api/jobs/{jid}/clips/{cid}")
+def edit_clip_text(jid: str, cid: str, body: dict = Body(...)):
+    job = _job_or_404(jid)
+    if not any(c["id"] == cid for c in job["clips"]):
+        raise HTTPException(404, "No such clip")
+    jobs.update_text(jid, cid, body)
+    return jobs.public(job)
+
+
+@app.post("/api/jobs/{jid}/clips/{cid}/copy")
+def copy_clip(jid: str, cid: str, body: dict = Body(...)):
+    job = _job_or_404(jid)
+    clip = next((c for c in job["clips"] if c["id"] == cid), None)
+    if not clip:
+        raise HTTPException(404, "No such clip")
+    if job["status"] in ("queued", "running") or clip.get("status") in ("queued", "rendering"):
+        raise HTTPException(409, "This clip is still being made. Try again when it has finished.")
+    _throttle("render:" + ctx.uid(), 20, 600, "That's a lot of re-makes in a short time. Wait a few minutes.")
+    try:
+        new = jobs.copy_clip(jid, cid, body)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    return {"job": jobs.public(job), "clip": new}
+
+
 @app.delete("/api/jobs/{jid}")
-def delete_job(jid: str):
+def delete_job(jid: str, keep_clips: int = 0):
     job = _job_or_404(jid)
     if job["status"] in ("queued", "running", "live") or jid in live.SESSIONS:
         raise HTTPException(409, "This is still being worked on. Stop it or wait for it to finish first.")
-    jobs.delete(jid)
-    return {"ok": True}
+    if keep_clips:
+        account.drop_video(jid)              # the video goes, the clips made from it stay
+    else:
+        jobs.delete(jid)
+    return {"ok": True, "kept": bool(keep_clips)}
 
 
 def _pairs(v, limit=300) -> list:
@@ -1074,7 +1433,7 @@ def bulk_delete(body: dict = Body(...)):
     _throttle("bulkdel:" + ctx.uid(), 30, 600)
     vids = [x for x in (body.get("videos") if isinstance(body.get("videos"), list) else [])[:300]
             if isinstance(x, str) and re.fullmatch(r"[\w\-]{8,60}", x)]
-    return account.delete_many(vids, _pairs(body.get("clips")))
+    return account.delete_many(vids, _pairs(body.get("clips")), keep_clips=bool(body.get("keep_clips")))
 
 
 @app.get("/api/clips.zip")
@@ -1092,14 +1451,14 @@ def clips_zip(ids: str = ""):
 
 
 @app.delete("/api/creators/{cid}")
-def delete_creator(cid: str):
+def delete_creator(cid: str, keep_videos: int = 0):
     _throttle("cdel:" + ctx.uid(), 30, 600)
     try:
-        r = account.delete_creator(cid)
+        r = account.delete_creator(cid, keep_videos=bool(keep_videos))
     except account.Busy as e:
         raise HTTPException(409, str(e))
     if not r.get("ok"):
-        raise HTTPException(404, "No such creator")
+        raise HTTPException(404, "No such streamer")
     return r
 
 
@@ -1200,6 +1559,27 @@ def admin_feedback(request: Request, status: str = ""):
     return feedback.listing(status)
 
 
+@app.post("/api/admin/feedback/seen")
+def admin_feedback_seen(request: Request, body: dict = Body(...)):
+    """The admin has these messages on screen, so they stop counting as new."""
+    from . import feedback
+    _admin(request)
+    try:
+        return {"seen": feedback.mark_seen(body.get("ids"))}
+    except feedback.Refused as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/admin/feedback/remove")
+def admin_feedback_remove(request: Request, body: dict = Body(...)):
+    from . import feedback
+    me_ = _admin(request)
+    try:
+        return {"removed": feedback.remove(body.get("ids"), me_.id)}
+    except feedback.Refused as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/admin/feedback/{fid}")
 def admin_feedback_status(request: Request, fid: int, body: dict = Body(...)):
     from . import feedback
@@ -1252,6 +1632,429 @@ def channel_preview(request: Request, url: str = ""):
         raise HTTPException(422, "Couldn't open that channel. Check the link.")
 
 
+# ================================================================ Live now: find a streamer, clip them 24/7
+@app.get("/api/discover/img")
+def discover_img(u: str = "", w: int = 160):
+    """Streamers' and campaigns' pictures, fetched from the platforms' own image servers only (discover.IMG_HOSTS)."""
+    try:
+        got = discover.image(u[:600], w)
+    except Exception:  # noqa: BLE001
+        got = None
+    if not got:
+        raise HTTPException(404)
+    return Response(got[0], media_type=got[1], headers={"Cache-Control": "private, max-age=" + ("240" if "previews-ttv" in u else "3600")})
+
+
+@app.get("/api/discover/live")
+def discover_live(lang: str = "en", kind: str = "gaming"):
+    _throttle("disc:" + ctx.uid(), 40, 60)
+    try:
+        return {"streams": discover.top_live(lang, kind), "langs": discover.LANGS}
+    except Exception:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't reach Twitch just now. Try again in a minute.")
+
+
+@app.get("/api/discover/gta")
+def discover_gta():
+    _throttle("disc:" + ctx.uid(), 40, 60)
+    try:
+        return {"streams": discover.game_live()}
+    except Exception:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't reach Twitch just now. Try again in a minute.")
+
+
+@app.get("/api/discover/famous")
+def discover_famous():
+    _throttle("disc:" + ctx.uid(), 40, 60)
+    try:
+        return {"streamers": discover.famous(), "groups": discover.GROUPS, "max_live": config.MAX_LIVE_PER_USER}
+    except Exception:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load the streamers just now. Try again in a minute.")
+
+
+@app.get("/api/discover/search")
+def discover_search(q: str = ""):
+    _throttle("dsearch:" + ctx.uid(), 30, 60, "Searching too fast. Wait a moment.")
+    try:
+        return {"results": _lookup(discover.search, q)}
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001
+        raise HTTPException(503, "Search isn't working just now. Try again in a minute.")
+
+
+@app.get("/api/campaigns")
+def campaign_list():
+    """Clipping campaigns to earn from (read from Content Rewards' public page, kept 30 minutes)."""
+    _throttle("camp:" + ctx.uid(), 30, 60)
+    try:
+        return {"campaigns": campaigns.listing(), "source": campaigns.SOURCE}
+    except Exception:  # noqa: BLE001
+        raise HTTPException(503, "Couldn't load the campaigns just now. Try again in a few minutes.")
+
+
+@app.get("/api/campaigns/{camp}")
+def campaign_one(camp: str):
+    """One campaign's brief: the full description, pay on each platform, and how much more there is after joining."""
+    _throttle("camp1:" + ctx.uid(), 60, 60)
+    try:
+        return campaigns.detail(camp)
+    except LookupError:
+        raise HTTPException(404, "That campaign isn't listed any more.")
+    except Exception:
+        raise HTTPException(503, "Couldn't load that campaign just now. Try again in a few minutes.")
+
+
+def _campaign_done(cid: str, c: dict, e: dict, added: list, what: str) -> dict:
+    if cid:
+        creators.log(cid, f"{what}: {e['name']}")
+    for x in creators.all_creators():          # running recordings follow from their next clip on
+        if x.get("campaign_use") == e["key"] or x["id"] == cid:
+            live.follow_campaign(x)
+    return {"creator": c, "campaign": e, "tags": added, "campaigns": creators.lib_all()}
+
+
+def _campaign_or_404(cid: str, key: str):
+    c = creators.get(cid) if cid else None
+    e = creators.campaign(c, key)
+    if not e:
+        raise HTTPException(404, "That campaign isn't in your campaigns any more.")
+    return c, e
+
+
+# ---- My campaigns: set up once, used by any streamer, video or recording
+def _usage() -> dict:
+    out = {}
+    for e in creators.lib_all():
+        out[e["key"]] = {"streamers": [], "videos": 0, "clips": 0, "posted": 0, "planned": 0}
+    for c in creators.all_creators():
+        for k in c.get("campaign_keys", []):
+            if k in out:
+                out[k]["streamers"].append({"id": c["id"], "name": c["name"], "use": c.get("campaign_use") == k})
+    for j in jobs.list_jobs():
+        u = out.get(j.get("campaign") or "")
+        if not u:
+            continue
+        u["videos"] += 1
+        for cl in j.get("clips", []):
+            if cl.get("status") != "done":
+                continue
+            u["clips"] += 1
+            st = [p.get("status") for p in (cl.get("posts") or {}).values()]
+            u["posted"] += "posted" in st
+            u["planned"] += any(x in ("scheduled", "posting") for x in st)
+    return out
+
+
+@app.get("/api/templates")
+def list_templates():
+    return templates.all_templates()
+
+
+def _tpl_err(fn, *a):
+    try:
+        return fn(*a)
+    except KeyError:
+        raise HTTPException(404, "That style isn't there any more.")
+    except ValueError as er:
+        raise HTTPException(400, str(er))
+
+
+@app.post("/api/templates")
+def add_template(body: dict = Body(...)):
+    _throttle("tpl:" + ctx.uid(), 60, 600)
+    t = _tpl_err(templates.add, body)
+    return {**templates.all_templates(), "saved": t["id"]}
+
+
+def _restyle():
+    """A style changed: running recordings make their next clips with it straight away, and clips still waiting
+    to be made in any video take it too."""
+    for c in creators.all_creators():
+        if live.active_for(c["id"]):
+            live.follow_campaign(creators.get(c["id"]))
+    jobs.restyle()
+
+
+@app.put("/api/templates/{tid}")
+def edit_template(tid: str, body: dict = Body(...)):
+    _throttle("tpl:" + ctx.uid(), 120, 600)
+    _tpl_err(templates.edit, tid, body)
+    _restyle()
+    return {**templates.all_templates(), "saved": tid}
+
+
+@app.delete("/api/templates/{tid}")
+def drop_template(tid: str):
+    _tpl_err(templates.drop, tid)
+    for c in creators.all_creators():          # streamers that used it go back to the default template
+        if c.get("template") == tid:
+            creators.update(c["id"], {"template": ""})
+    _restyle()
+    return templates.all_templates()
+
+
+@app.post("/api/templates/{tid}/default")
+def default_template(tid: str):
+    _tpl_err(templates.set_default, tid)
+    _restyle()
+    return templates.all_templates()
+
+
+@app.get("/api/templates/sample.{ext}")
+def style_sample(ext: str):
+    """The ten seconds of video (its first picture, and a blurred one) that style previews play."""
+    if ext not in ("mp4", "jpg", "blur.jpg"):
+        raise HTTPException(404)
+    try:
+        mp4, jpg = templates.sample()
+        if ext == "jpg":
+            templates.sample_cam()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(404, "No sample yet")
+    f = mp4 if ext == "mp4" else jpg if ext == "jpg" else jpg.with_name("style-sample-blur.jpg")
+    return FileResponse(f, media_type="video/mp4" if ext == "mp4" else "image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.post("/api/templates/sample/cam")
+def style_sample_cam():
+    """Find the streamer's cam in the preview video again, now (to try the AI on it)."""
+    _throttle("tplcam:" + ctx.uid(), 20, 600)
+    try:
+        templates.sample()
+        (config.user_dir(ctx.uid()) / "style-sample-cam.json").unlink(missing_ok=True)
+        cam = templates.sample_cam()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "Couldn't read your preview video. Pick another one in Preview video.")
+    return {**templates.all_templates(), "found": bool(cam)}
+
+
+@app.get("/api/templates/videos")
+def style_videos():
+    """Your videos and recordings that style previews can play."""
+    return {"videos": templates.sample_videos()}
+
+
+@app.get("/api/templates/videos/{jid}/thumb.jpg")
+def style_video_thumb(jid: str):
+    f = templates.video_thumb(jid)
+    if not f:
+        raise HTTPException(404)
+    return FileResponse(f, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.post("/api/templates/videos/{jid}")
+def style_video_pick(jid: str):
+    """Style previews play this video from now on."""
+    _throttle("tplvid:" + ctx.uid(), 20, 600)
+    try:
+        cam = templates.pick_sample(jid)
+    except KeyError as e:
+        raise HTTPException(404, str(e.args[0]))
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "Couldn't read that video. Try another one.")
+    return {**templates.all_templates()}
+
+
+def _creator_or_404(cid):
+    try:
+        c = creators.get(cid)
+    except ValueError:
+        c = None
+    if not c:
+        raise HTTPException(404, "No such streamer")
+    return c
+
+
+@app.get("/api/creators/{cid}/cam-frame.jpg")
+def creator_cam_frame(cid: str):
+    """A recent picture of the streamer's stream, to see and set where their cam is."""
+    c = _creator_or_404(cid)
+    srcs = jobs.sources_of(c["id"], 3)
+    if not srcs:
+        raise HTTPException(404, "No video of this streamer yet.")
+    out = creators.root(c["id"]) / "cam-frame.jpg"
+    if not out.is_file() or time.time() - out.stat().st_mtime > 6 * 3600:
+        try:
+            media.run(["ffmpeg", "-y", "-v", "error", "-ss", "2", "-i", srcs[0], "-frames:v", "1", "-vf", "scale=1280:720", "-q:v", "4", str(out)], timeout=60)
+        except Exception:  # noqa: BLE001
+            raise HTTPException(404, "Couldn't read a picture from this streamer's video.")
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/creators/{cid}/cam/find")
+def creator_cam_find(cid: str):
+    """Look for the streamer's cam in their newest videos again."""
+    from . import facecam
+    c = _creator_or_404(cid)
+    _throttle("camfind:" + ctx.uid(), 20, 600)
+    srcs = jobs.sources_of(c["id"], 6)
+    if not srcs:
+        raise HTTPException(400, "Clip a video or a live stream of this streamer first, then their cam can be found.")
+    box = facecam.find(srcs, 12)
+    c = creators.update(c["id"], {"cam": box, "cam_auto": bool(box), "cam_none": not box})
+    return {"creator": c, "found": bool(box)}
+
+
+@app.get("/fonts/{name}")
+def caption_font(name: str):
+    """The caption fonts, so the template preview draws with the same letters as the clips."""
+    if name not in templates.FONTS.values():
+        raise HTTPException(404, "No such font")
+    return FileResponse(Path(render.__file__).resolve().parent / "fonts" / name, media_type="font/ttf",
+                        headers={"Cache-Control": "public, max-age=604800"})
+
+
+@app.get("/api/my-campaigns")
+def my_campaigns():
+    return {"campaigns": creators.lib_all(), "usage": _usage()}
+
+
+@app.post("/api/my-campaigns")
+def my_campaign_add(body: dict = Body(...)):
+    """A campaign joins My campaigns: a listed one by "id" (its name, link, pay and brief filled in), or one set up
+    by hand. It waits to be set up (logo, hashtags) before anything uses it."""
+    _throttle("ccamp:" + ctx.uid(), 60, 600)
+    entry = _listed_or_hand(body)
+    try:
+        e, tags = creators.lib_add(entry)
+    except ValueError as er:
+        raise HTTPException(400, str(er))
+    return _campaign_done("", None, e, tags, "Campaign added")
+
+
+@app.put("/api/my-campaigns/{key}")
+def my_campaign_edit(key: str, body: dict = Body(...)):
+    _throttle("ccamp:" + ctx.uid(), 60, 600)
+    try:
+        e, added = creators.lib_edit(key, body)
+    except KeyError:
+        raise HTTPException(404, "That campaign isn't in your campaigns any more.")
+    except ValueError as er:
+        raise HTTPException(400, str(er))
+    return _campaign_done("", None, e, added, "Campaign changed")
+
+
+@app.delete("/api/my-campaigns/{key}")
+def my_campaign_drop(key: str):
+    try:
+        e = creators.lib_drop(key)
+    except KeyError:
+        raise HTTPException(404, "That campaign isn't in your campaigns any more.")
+    return {"campaign": e, "campaigns": creators.lib_all()}
+
+
+def _listed_or_hand(body: dict) -> dict:
+    camp = str(body.get("id") or "")
+    if not camp:
+        return {k: body.get(k) for k in ("name", "url", "rate", "brief")}
+    try:
+        return campaigns.for_creator(camp)
+    except LookupError:
+        raise HTTPException(404, "That campaign isn't listed any more.")
+    except Exception:
+        raise HTTPException(503, "Couldn't load that campaign just now. Try again in a few minutes.")
+
+
+@app.post("/api/creators/{cid}/campaigns")
+def creator_campaign_add(cid: str, body: dict = Body(...)):
+    """Add a campaign to a creator; a creator can be clipped for several. With "id" it is a listed campaign and its
+    name, link, pay and brief are filled in; without, it is set up by hand (name, url, rate, brief). The hashtags
+    in the brief go onto every post."""
+    _throttle("ccamp:" + ctx.uid(), 60, 600)
+    if not creators.get(cid):
+        raise HTTPException(404, "No such streamer")
+    entry = _listed_or_hand(body)
+    try:
+        return _campaign_done(cid, *creators.add_campaign(cid, entry), "Campaign added")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.put("/api/creators/{cid}/campaigns/{key}")
+def creator_campaign_edit(cid: str, key: str, body: dict = Body(...)):
+    _throttle("ccamp:" + ctx.uid(), 60, 600)
+    try:
+        return _campaign_done(cid, *creators.edit_campaign(cid, key, body), "Campaign changed")
+    except KeyError:
+        raise HTTPException(404, "That campaign isn't on this streamer any more.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/creators/{cid}/campaigns/{key}")
+def creator_campaign_drop(cid: str, key: str):
+    try:
+        c, e = creators.drop_campaign(cid, key)
+    except KeyError:
+        raise HTTPException(404, "That campaign isn't on this streamer any more.")
+    return _campaign_done(cid, c, e, [], "Campaign removed")
+
+
+@app.post("/api/my-campaigns/{key}/logo/brand")
+def my_campaign_logo_brand(key: str):
+    campaign_logo_brand("", key)
+    return creators.campaign(None, key)
+
+
+@app.post("/api/creators/{cid}/campaigns/{key}/logo/brand")
+def campaign_logo_brand(cid: str, key: str):
+    """Use the picture a listed campaign's brand shows on its page as that campaign's clip logo."""
+    _throttle("logo:" + ctx.uid(), 20, 600)
+    c, e = _campaign_or_404(cid, key)
+    try:
+        got = campaigns.brand_logo(e["id"]) if e["id"] else None
+    except Exception:
+        got = None
+    ext = {"image/webp": ".webp", "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif"}.get(got[1]) if got else None
+    if not ext or len(got[0]) > MAX_LOGO_MB * 1024 * 1024:
+        raise HTTPException(404, "This campaign has no brand picture to use. Upload the logo from its brief instead.")
+    name = f"logo-{key}{ext}"
+    (creators.lib_logo_dir() / name).write_bytes(got[0])
+    return creators.set_logo(cid, key, name)
+
+
+@app.post("/api/discover/follow")
+def discover_follow(body: dict = Body(...)):
+    """Clip this streamer 24/7: add them as a creator (or use the one already added) with auto-record on, and if
+    they are live right now, start recording straight away. With "record": false they are only added: nothing is
+    recorded and auto-record stays as it is, until the person says so."""
+    only_add = body.get("record") is False
+    _throttle("dfollow:" + ctx.uid(), 20, 600)
+    name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:60]
+    raw = body.get("channels")
+    if not name or not isinstance(raw, dict):
+        raise HTTPException(400, "Pick a streamer first.")
+    chs = {k: creators.channel_link(str(v).strip()[:300]) for k, v in raw.items() if k in creators.PLATFORMS and str(v or "").strip()}
+    if not chs:
+        raise HTTPException(400, "Pick a streamer first.")
+    _channel_ok({"channels": chs})
+    want = {u.rstrip("/").lower() for u in chs.values()}
+    mine = next((c for c in creators.all_creators() if want & {u.rstrip("/").lower() for u in c["channels"].values()}), None)
+    try:
+        if mine:
+            c = creators.update(mine["id"], {"channels": {**chs, **mine["channels"]}, **({} if only_add else {"auto_watch": True})})
+        else:
+            if len(creators.all_creators()) >= config.MAX_CREATORS:
+                raise HTTPException(400, f"This server allows {config.MAX_CREATORS} creators per account.")
+            first = chs.get(str(body.get("live_on") or "")) or next(iter(chs.values()))
+            c = creators.create({"name": name, "channels": chs, "channel": first, "auto_watch": not only_add})
+            creators.log(c["id"], "Added from the suggestions" if only_add else "Added from Live now: clipping 24/7 whenever they go live")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    profiles.refresh(c["id"], force=True)
+    s = live.active_for(c["id"])
+    if s:
+        s.settings = c
+    if only_add:
+        return {"creator": c, "existed": bool(mine), "recording": bool(s), "waiting_for": ""}
+    others = [x["name"] for x in creators.all_creators() if x["id"] != c["id"] and live.active_for(x["id"])]
+    waiting = others[0] if not s and len(others) >= config.MAX_LIVE_PER_USER else ""
+    if not s and not waiting:
+        live.check_now(c["id"])
+    return {"creator": c, "existed": bool(mine), "recording": bool(s), "waiting_for": waiting}
+
+
 @app.get("/api/creators/{cid}/avatar")
 def creator_avatar(cid: str, p: str = ""):
     c = creators.get(cid)
@@ -1263,6 +2066,216 @@ def creator_avatar(cid: str, p: str = ""):
     if not f.is_file() or prof.get("pic") not in ("image/jpeg", "image/png", "image/webp"):
         raise HTTPException(404)
     return FileResponse(f, media_type=prof["pic"], headers={"Cache-Control": "private, max-age=86400"})
+
+
+MAX_LOGO_MB = 25
+
+
+@app.post("/api/my-campaigns/{key}/logo")
+async def my_campaign_logo(key: str, file: UploadFile = File(...)):
+    await campaign_logo("", key, file)
+    return creators.campaign(None, key)
+
+
+@app.post("/api/creators/{cid}/campaigns/{key}/logo")
+async def campaign_logo(cid: str, key: str, file: UploadFile = File(...)):
+    """A campaign's logo: a picture, an animated GIF or a short video, put on every clip made for that campaign."""
+    _throttle("logo:" + ctx.uid(), 20, 600)
+    _campaign_or_404(cid, key)
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in creators.LOGO_TYPES:
+        raise HTTPException(400, "Upload a PNG, JPG, WebP or GIF picture, or an MP4, MOV or WebM video.")
+    dest = creators.lib_logo_dir() / f"logo-{key}{ext}"
+    tmp = dest.with_suffix(ext + ".part")
+    size = 0
+    try:
+        with tmp.open("wb") as f:
+            while chunk := await file.read(1 << 20):
+                size += len(chunk)
+                if size > MAX_LOGO_MB * 1024 * 1024:
+                    raise HTTPException(413, f"That logo is too big. The limit is {MAX_LOGO_MB} MB.")
+                f.write(chunk)
+        def picture(path):          # a logo has no sound: only ask whether ffmpeg can read a picture out of it
+            out = media.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                             "-of", "json", str(path)])
+            st = (json.loads(out).get("streams") or [{}])[0]
+            return {"width": int(st.get("width") or 0), "height": int(st.get("height") or 0)}
+        try:
+            meta = await run_in_threadpool(picture, tmp)
+        except Exception:  # noqa: BLE001
+            meta = {}
+        if not meta.get("width") or not meta.get("height"):
+            raise HTTPException(400, "That file couldn't be read as a picture or video. Try a PNG with a see-through background.")
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+    c = creators.set_logo(cid, key, dest.name)
+    if cid:
+        creators.log(cid, f"Logo added to {creators.campaign(c, key)['name']}: it goes on that campaign's new clips")
+    return c
+
+
+@app.delete("/api/my-campaigns/{key}/logo")
+def my_campaign_logo_remove(key: str):
+    _campaign_or_404("", key)
+    creators.set_logo("", key, "")
+    return creators.campaign(None, key)
+
+
+@app.get("/api/my-campaigns/{key}/logo")
+def my_campaign_logo_file(key: str):
+    return campaign_logo_file("", key)
+
+
+@app.delete("/api/creators/{cid}/campaigns/{key}/logo")
+def campaign_logo_remove(cid: str, key: str):
+    _campaign_or_404(cid, key)
+    return creators.set_logo(cid, key, "")
+
+
+@app.get("/api/creators/{cid}/campaigns/{key}/logo")
+def campaign_logo_file(cid: str, key: str):
+    f = creators.logo_path(None, key)
+    if not f:
+        raise HTTPException(404)
+    kinds = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+             ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}
+    return FileResponse(f, media_type=kinds.get(f.suffix.lower(), "application/octet-stream"), headers={"Cache-Control": "private, no-cache"})
+
+
+# ---------------------------------------------------------------- Studio: music and pictures kept for clips
+@app.get("/api/studio")
+def studio_list():
+    return {"music": addons.listing("music"), "pictures": addons.listing("pictures")}
+
+
+@app.post("/api/studio/{kind}")
+async def studio_upload(kind: str, file: UploadFile = File(...)):
+    if kind not in addons.KINDS:
+        raise HTTPException(404)
+    _throttle("logo:" + ctx.uid(), 20, 600)
+    ext = Path(file.filename or "").suffix.lower()
+    try:
+        name = addons.new_name(kind, ext)
+    except ValueError:
+        raise HTTPException(400, "Use " + ", ".join(e[1:].upper() for e in addons.KINDS[kind]) + " files.")
+    if len(addons.listing(kind)) >= 30:
+        raise HTTPException(400, "That's 30 files already. Delete one you no longer use.")
+    d = addons.folder(kind)
+    d.mkdir(parents=True, exist_ok=True)
+    tmp, size, cap = d / (name + ".part"), 0, addons.MAX_MB[kind] * 1024 * 1024
+    try:
+        with tmp.open("wb") as f:
+            while chunk := await file.read(1 << 20):
+                size += len(chunk)
+                if size > cap:
+                    raise HTTPException(413, f"That file is too big. The limit is {addons.MAX_MB[kind]} MB.")
+                f.write(chunk)
+
+        def readable(p):
+            what = "a:0" if kind == "music" else "v:0"
+            out = media.run(["ffprobe", "-v", "error", "-select_streams", what, "-show_entries", "stream=codec_type",
+                             "-of", "json", str(p)])
+            return bool((json.loads(out).get("streams") or []))
+        try:
+            ok = await run_in_threadpool(readable, tmp)
+        except Exception:  # noqa: BLE001
+            ok = False
+        if not ok:
+            raise HTTPException(400, "That file couldn't be read as " + ("sound." if kind == "music" else "a picture."))
+        tmp.replace(d / name)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return {"file": name, **studio_list()}
+
+
+@app.get("/api/studio/{kind}/{name}")
+def studio_file(kind: str, name: str):
+    if kind not in addons.KINDS:
+        raise HTTPException(404)
+    f = addons.path(kind, name)
+    if not f:
+        raise HTTPException(404)
+    return FileResponse(f, headers={"Cache-Control": "private, max-age=300"})
+
+
+@app.delete("/api/studio/{kind}/{name}")
+def studio_delete(kind: str, name: str):
+    if kind not in addons.KINDS or not addons.delete(kind, name):
+        raise HTTPException(404)
+    return studio_list()
+
+
+# ---------------------------------------------------------------- the watermark
+def _wm_public() -> dict:
+    w = creators.watermark()
+    return {"has": bool(w), "pos": w.get("pos", "br"), "size": w.get("size", "s"), "opacity": w.get("opacity", 70)}
+
+
+@app.get("/api/watermark")
+def watermark_get():
+    return _wm_public()
+
+
+@app.post("/api/watermark")
+async def watermark_upload(file: UploadFile = File(...)):
+    """One picture, put on every clip that has no campaign logo of its own."""
+    _throttle("logo:" + ctx.uid(), 20, 600)
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in creators.WM_TYPES:
+        raise HTTPException(400, "Upload a PNG, JPG or WebP picture. A PNG with a see-through background looks best.")
+    d = config.user_dir(ctx.uid()) / "watermark"
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / ("upload.part" + ext)
+    size = 0
+    try:
+        with tmp.open("wb") as f:
+            while chunk := await file.read(1 << 20):
+                size += len(chunk)
+                if size > 5 * 1024 * 1024:
+                    raise HTTPException(413, "That picture is too big. The limit is 5 MB.")
+                f.write(chunk)
+
+        def picture(path):
+            out = media.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                             "-of", "json", str(path)])
+            st = (json.loads(out).get("streams") or [{}])[0]
+            return int(st.get("width") or 0) and int(st.get("height") or 0)
+        try:
+            ok = await run_in_threadpool(picture, tmp)
+        except Exception:  # noqa: BLE001
+            ok = False
+        if not ok:
+            raise HTTPException(400, "That file couldn't be read as a picture.")
+        tmp.replace(d / f"watermark{ext}")
+    finally:
+        tmp.unlink(missing_ok=True)
+    creators.set_watermark(f"watermark{ext}")
+    return _wm_public()
+
+
+@app.put("/api/watermark")
+def watermark_set(body: dict = Body(...)):
+    try:
+        creators.set_watermark(None, body.get("pos"), body.get("size"), body.get("opacity"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _wm_public()
+
+
+@app.delete("/api/watermark")
+def watermark_remove():
+    creators.set_watermark("")
+    return _wm_public()
+
+
+@app.get("/api/watermark/file")
+def watermark_image():
+    f = creators.watermark_file()
+    if not f:
+        raise HTTPException(404)
+    kinds = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+    return FileResponse(f, media_type=kinds.get(f.suffix.lower(), "application/octet-stream"), headers={"Cache-Control": "private, no-cache"})
 
 
 @app.get("/api/creators")
@@ -1291,15 +2304,13 @@ def edit_creator(cid: str, body: dict = Body(...)):
     try:
         c = creators.update(cid, body)
     except KeyError:
-        raise HTTPException(404, "No such creator")
+        raise HTTPException(404, "No such streamer")
     except ValueError as e:
         raise HTTPException(400, str(e))
-    s = live.active_for(cid)
-    if s:
-        s.settings = c  # new settings apply to the running recording straight away
+    live.follow_campaign(c)     # new settings and the campaign in use apply to the running recording straight away
     if "channels" in body or "channel" in body:
         profiles.refresh(cid, force=True)
-    if body.get("auto_watch") and c.get("auto_watch") and not s:
+    if body.get("auto_watch") and c.get("auto_watch") and not live.active_for(cid):
         live.check_now(cid)    # if they are live right now, recording starts within seconds
     return c
 
@@ -1307,16 +2318,20 @@ def edit_creator(cid: str, body: dict = Body(...)):
 @app.post("/api/creators/{cid}/live")
 def go_live(cid: str, body: dict = Body(default={})):
     _need_verified()
+    _need_ai()
     try:
         c = creators.get(cid)
     except ValueError:
         c = None
     if not c:
-        raise HTTPException(404, "No such creator")
+        raise HTTPException(404, "No such streamer")
     # the stream the user is watching, else where they are live right now, else the channel chosen in Setup
     on_air = [p["channel"] for k, p in (c.get("profiles") or {}).items() if p.get("live") and c["channels"].get(k) == p.get("channel")]
     asked = str((body or {}).get("channel") or "")
     url = asked if asked in c["channels"].values() else c["channel"] if c["channel"] in on_air or not on_air else on_air[0]
+    if c.get("skip_stream"):                     # recording by hand again: auto-record is back to normal too
+        c.pop("skip_stream", None)
+        creators._write(c)
     try:
         return jobs.public(live.start_session(c, url))
     except ValueError as e:
@@ -1324,11 +2339,22 @@ def go_live(cid: str, body: dict = Body(default={})):
 
 
 @app.post("/api/live/{jid}/stop")
-def stop_live(jid: str):
+def stop_live(jid: str, body: dict = Body(default={})):
+    """Stop a recording. `auto` says what auto-record does next: "skip" waits for their next stream (it doesn't
+    start this one again), "off" turns auto-record off, anything else leaves it as it is."""
     s = live.mine(jid)
     if not s:
         raise HTTPException(404, "This recording has already ended")
+    cid, auto = s.job.get("creator"), str((body or {}).get("auto") or "")
     s.stop()
+    if cid and auto in ("skip", "off"):
+        c = creators.get(cid)
+        if c:
+            if auto == "off":
+                creators.update(cid, {"auto_watch": False})
+            else:
+                c["skip_stream"] = True          # cleared by the watcher once they are seen offline
+                creators._write(c)
     return {"ok": True}
 
 
@@ -1347,6 +2373,21 @@ def clip_now(jid: str, body: dict = Body(...)):
     return {"ok": True}
 
 
+@app.post("/api/live/{jid}/mark")
+def mark_moment(jid: str, body: dict = Body(default={})):
+    s = live.mine(jid)
+    if not s or s.ended:
+        raise HTTPException(404, "This recording has already ended")
+    _throttle("clipnow:" + ctx.uid(), 6, 60, "Give it a moment: your last clips are still being made.")
+    if len(s.manual) >= 3:
+        raise HTTPException(429, "Give it a moment: your last clips are still being made.")
+    try:
+        at = s.mark(max(5, min(120, float(body.get("before", 25)))), max(0, min(60, float(body.get("after", 10)))))
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "at": at}
+
+
 # ================================================================ AI usage
 @app.get("/api/usage")
 def ai_usage():
@@ -1356,7 +2397,7 @@ def ai_usage():
 # ---------------------------------------------------------------- the AI key and model, set from the dashboard
 # Only the owner (or an admin, when accounts are on) reaches these. The key is never sent back to the page.
 def _ai_error(e) -> str:
-    return safe.friendly(e, 300).replace(ai.key() or "\0", "<key>")
+    return ai.scrub(safe.friendly(e, 300))
 
 
 @app.get("/api/ai")
@@ -1371,9 +2412,19 @@ def ai_put(request: Request, body: dict = Body(...)):
     k = body.get("key")
     try:
         out = ai.save(body.get("provider"), body.get("models"), body.get("base_url") or "",
-                      None if k is None or (isinstance(k, str) and not k.strip() and not body.get("remove_key")) else str(k))
+                      None if k is None or (isinstance(k, str) and not k.strip() and not body.get("remove_key")) else str(k),
+                      body.get("extra_keys"))
     except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e))
+    usage.forget_all()
+    ctx.bump()
+    return out
+
+
+@app.delete("/api/ai/key")
+def ai_remove_key(request: Request):
+    _admin(request)
+    out = ai.remove_key()
     usage.forget_all()
     ctx.bump()
     return out
@@ -1388,9 +2439,9 @@ def ai_models(request: Request, body: dict = Body(default={})):
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001
-        reason = ai.explain(e)
+        reason = ai.explain(e, str(body.get("provider") or ""))
         raise HTTPException(502, f"The service did not give its list of models. {reason}" if reason else
-                            "The service did not give its list of models. Check the key, or type the model yourself. " + _ai_error(e)[:160])
+                            "The service did not give its list of models. Check the key, or type the model yourself.")
 
 
 @app.post("/api/ai/test")
@@ -1402,7 +2453,7 @@ def ai_test(request: Request):
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(502, ai.explain(e) or "The AI did not answer: " + _ai_error(e))
+        raise HTTPException(502, ai.explain(e) or "The AI did not answer. Check the key and the model, then try again.")
 
 
 # ---------------------------------------------------------------- speech models, one per spoken language
@@ -1446,6 +2497,22 @@ def speech_remove(request: Request, lang: str):
     return speech_list(request)
 
 
+@app.post("/webhooks/meta/deauthorize")
+@app.post("/webhooks/meta/data-deletion")
+async def meta_removal(request: Request):
+    """Meta calls this when someone removes PeakCut in Facebook, or asks for their data to be deleted: their
+    connected Instagram accounts are removed here, and a page tells them it was done."""
+    form = await request.form()
+    try:
+        fb_user = await run_in_threadpool(accounts.meta_user, str(form.get("signed_request", "")))
+    except ValueError:
+        return Response(status_code=400)
+    n = await run_in_threadpool(accounts.forget_facebook_user, fb_user)
+    code = hashlib.sha256(f"{fb_user}:{time.time()}".encode()).hexdigest()[:16]
+    print(f"meta removal: {n} Instagram account(s) removed, code {code}", flush=True)
+    return JSONResponse({"url": f"{config.PUBLIC_URL}/data-deletion?code={code}", "confirmation_code": code})
+
+
 # ================================================================ posting, accounts, settings
 @app.get("/api/overview")
 def overview():
@@ -1486,9 +2553,11 @@ def _back(**q):
 
 
 @app.get("/oauth/{platform}/start")
-def connect_start(platform: str):
+def connect_start(request: Request, platform: str):
     if platform not in accounts.PLATFORM_NAMES:
         raise HTTPException(404)
+    if not accounts.app_open(platform) and not getattr(_me(request), "is_admin", False):
+        return _back(connect_error=f"Connecting {accounts.PLATFORM_NAMES[platform]} isn't open to everyone here yet. An admin can open it in Settings, Connected apps.")
     try:
         return RedirectResponse(accounts.connect_url(platform), 303)
     except ValueError as e:
@@ -1510,7 +2579,13 @@ def connect_callback(platform: str, code: str = "", state: str = "", error: str 
     except HTTPException:
         raise
     except Exception as e:  # noqa: BLE001
-        return _back(connect_error=f"{name} was not connected: {safe.friendly(e, 240)}")
+        raw = str(e)
+        if "has not been used in project" in raw or "SERVICE_DISABLED" in raw or "accessNotConfigured" in raw:
+            # a setting of the server's own app (the platform's API is switched off for it), not something the user can fix
+            print(f"{name} connect refused, its API is off for this app: {raw[:300]}", flush=True)
+            return _back(connect_error=f"{name} posting isn't switched on for this server's {name} app yet. "
+                                       "Whoever runs PeakCut needs to turn its API on in the platform's developer console.")
+        return _back(connect_error=f"{name} was not connected: {safe.friendly(e, 420)}")
     return _back(connected=platform, name=acc["name"])
 
 
@@ -1589,37 +2664,10 @@ def apps_get(request: Request):
 def apps_put(request: Request, body: dict = Body(...)):
     _admin(request)
     try:
-        return accounts.save_app(str(body.get("platform", "")), body.get("client_id"), body.get("client_secret"))
+        return accounts.save_app(str(body.get("platform", "")), body.get("client_id"), body.get("client_secret"),
+                                 body.get("config_id"), body.get("open"))
     except ValueError as e:
         raise HTTPException(400, str(e))
-
-
-# ---------------------------------------------------------------- YouTube cookies, for servers YouTube refuses
-# A secret like a password: it is saved to a file only this server reads, and never sent back to the page.
-@app.get("/api/youtube-cookies")
-def yt_cookies_get(request: Request):
-    _admin(request)
-    f = config.YT_COOKIES
-    return {"saved": f.is_file(), "updated": int(f.stat().st_mtime) if f.is_file() else 0}
-
-
-@app.put("/api/youtube-cookies")
-def yt_cookies_put(request: Request, body: dict = Body(...)):
-    _admin(request)
-    f, text = config.YT_COOKIES, str(body.get("text") or "")
-    if body.get("remove"):
-        f.unlink(missing_ok=True)
-    else:
-        rows = [l.split("\t") for l in text.splitlines() if l.strip() and not l.startswith("# ")]
-        if len(text) > 1_000_000 or not any(len(r) == 7 and "youtube.com" in r[0] for r in rows):
-            raise HTTPException(400, "That doesn't look like a cookies.txt file with YouTube cookies in it. Export it "
-                                     "from a browser signed in to YouTube, with an extension such as \"Get cookies.txt LOCALLY\".")
-        text = text if text.startswith("# Netscape") else "# Netscape HTTP Cookie File\n" + text
-        f.write_text(text, encoding="utf-8")
-        with contextlib.suppress(OSError):
-            f.chmod(0o600)
-    media._yt_refused_until = 0.0        # try YouTube again straight away
-    return yt_cookies_get(request)
 
 
 @app.post("/api/posts")
@@ -1628,16 +2676,35 @@ def add_posts(body: dict = Body(...)):
     clip = next((c for c in job["clips"] if c["id"] == body.get("clip")), None) if job else None
     if not clip or clip.get("status") != "done":
         raise HTTPException(404, "That clip is not ready")
-    made = posting.enqueue(job, clip, [str(a) for a in body.get("accounts", [])][:20], now=bool(body.get("now")))
+    try:
+        made = posting.enqueue(job, clip, [str(a) for a in body.get("accounts", [])][:20], now=bool(body.get("now")), at=body.get("at"), day=body.get("day"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     if not made:
         raise HTTPException(400, "Nothing was queued. Pick at least one account this clip has not already gone to.")
-    return {"queued": len(made)}
+    return {"queued": len(made), "paused": accounts.settings()["paused"]}
+
+
+@app.get("/api/schedule")
+def get_schedule(start: float, end: float):
+    try:
+        return posting.schedule(start, end)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/posts/{pid}/move")
+def move_post(pid: str, body: dict = Body(...)):
+    try:
+        return posting.move(pid, body.get("at"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/posts/{pid}/{action}")
 def post_action(pid: str, action: str):
     try:
-        {"cancel": posting.cancel, "retry": posting.retry}[action](pid)
+        {"cancel": posting.cancel, "retry": posting.retry, "now": posting.post_now}[action](pid)
     except KeyError:
         raise HTTPException(404)
     except ValueError as e:
@@ -1674,6 +2741,12 @@ def _uid_ok(uid: str) -> str:
 def admin_overview(request: Request):
     _admin(request)
     return admins.overview()
+
+
+@app.get("/api/admin/users")
+def admin_users(request: Request, q: str = "", show: str = "all", sort: str = "created_at", page: int = 1):
+    _admin(request)
+    return admins.user_list(q, show, sort, page)
 
 
 @app.get("/api/admin/users/{uid}")
@@ -1713,20 +2786,71 @@ def admin_delete_user(request: Request, uid: str, body: dict = Body(...)):
     return {"ok": True}
 
 
+def _wait_for_port(seconds: int = 40):
+    """After an update the old PeakCut is still closing: wait until its address is free."""
+    import socket
+    until = time.time() + seconds
+    while time.time() < until:
+        s = socket.socket(socket.AF_INET6 if ":" in config.HOST else socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if os.name != "nt":
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind((config.HOST, config.PORT))
+            return
+        except OSError:
+            time.sleep(1)
+        finally:
+            s.close()
+
+
 def main():
-    print(f"\n  PeakCut is running:  {config.PUBLIC_URL}\n")
+    if os.environ.pop("PEAKCUT_RESTARTING", ""):
+        _wait_for_port()
+    logs.setup()
+    logs.get("server").info("PeakCut started: version %s, Python %s, data folder %s", (updates.RUNNING or "unknown")[:7], sys.version.split()[0], config.DATA_DIR)
+    if not media.js_runtimes():
+        logs.get("server").warning(media.JS_HELP)
+        print("\n  " + media.JS_HELP, flush=True)
+    print(f"\n  PeakCut is running:  {config.PUBLIC_URL}")
+    print(f"  What happens, and what fails, is written to {getattr(logs.logging.getLogger('peakcut'), 'log_file', 'the console')}\n", flush=True)
     if not config.ACCOUNTS and (config.HTTPS or config.HOST not in ("127.0.0.1", "localhost", "::1")):
         print("  Sign-in is off, so anyone who can reach this address can use PeakCut and its AI key.\n"
               "  On a server other people can reach, set PEAKCUT_ACCOUNTS=1 in .env.\n", flush=True)
+    # https served by PeakCut itself (PEAKCUT_SSL_CERT and PEAKCUT_SSL_KEY): Meta only accepts https sign-in return
+    # addresses, so a copy without a web server in front needs it to connect Instagram. Servers usually get https
+    # from the web server in front instead.
+    tls = {"ssl_certfile": config.SSL_CERT, "ssl_keyfile": config.SSL_KEY} if config.SSL_CERT and config.SSL_KEY else {}
     if config.env("PEAKCUT_AUTO_RELOAD") == "1":
         # restart by itself whenever the server code changes (pages in web/ never need a restart)
         uvicorn.run("studio.server:app", host=config.HOST, port=config.PORT, log_level="warning", backlog=4096, reload=True,
                     reload_dirs=[str(config.ROOT / "studio")], reload_includes=["*.py"],
-                    proxy_headers=_trust_proxy(), forwarded_allow_ips=list(_PROXY_CIDRS))
+                    proxy_headers=_trust_proxy(), forwarded_allow_ips=list(_PROXY_CIDRS), **tls)
         return
-    uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning", backlog=4096,
-                proxy_headers=_trust_proxy(), forwarded_allow_ips=list(_PROXY_CIDRS))
+    # a page left open in the browser holds its connection: a limit, so stopping never waits for it for ever
+    uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning", backlog=4096, timeout_graceful_shutdown=3,
+                proxy_headers=_trust_proxy(), forwarded_allow_ips=list(_PROXY_CIDRS), **tls)
+
+
+def _exit_now():
+    """PeakCut was asked to stop (Ctrl+C, or the window closed). The video and recording workers run in the background
+    and Python would wait for every one of them, a video being made included, so that Ctrl+C seemed to do nothing.
+    Whatever was being made is picked up again, or marked for a retry, the next time PeakCut starts."""
+    print("\n  PeakCut is stopping.\n", flush=True)
+    try:
+        db.engine.dispose()
+    except Exception:  # noqa: BLE001
+        pass
+    for h in logs.logging.getLogger("peakcut").handlers:
+        try:
+            h.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    sys.stdout.flush()
+    os._exit(0)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        _exit_now()
