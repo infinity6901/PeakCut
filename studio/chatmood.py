@@ -6,7 +6,6 @@ the seconds the clip covers can supply one."""
 from __future__ import annotations
 
 import collections
-import re
 
 LAUGH = {"KEKW", "LUL", "LULW", "OMEGALUL", "LMAO", "LMFAO", "LOL", "HAHA", "HAHAHA", "ICANT", "KEKL", "XD"}
 HYPE = {"POG", "POGGERS", "POGU", "POGCHAMP", "POGGIES", "W", "WW", "WWW", "BIGW", "HYPE", "LETSGO", "LETSGOOO", "GOAT", "INSANE", "CRAZY"}
@@ -23,11 +22,23 @@ MIN_COUNT = 4            # at least this many messages of one mood...
 MIN_SHARE = 0.2          # ...and at least this share of all the messages in those seconds
 
 
+def _trim(tok: str) -> str:
+    """The word without punctuation around it; a "?" is kept, since it is a mood of its own. Walked by hand: a regular
+    expression for "anything but a word at either end" can take a long time on a long run of symbols."""
+    keep = lambda c: c.isalnum() or c in "_?"          # noqa: E731
+    i, j = 0, len(tok)
+    while i < j and not keep(tok[i]):
+        i += 1
+    while j > i and not keep(tok[j - 1]):
+        j -= 1
+    return tok[i:j]
+
+
 def mood(text: str) -> str:
     """The mood of one message ("" when it is plain talk). Only the first few words are read."""
     score = collections.Counter()
     for tok in (text or "").split()[:12]:
-        t = re.sub(r"^[^\w?]+|[^\w?]+$", "", tok).upper()
+        t = _trim(tok).upper()
         if t and set(t) <= {"?"}:
             t = "?"
         for m, words in WORDS.items():
