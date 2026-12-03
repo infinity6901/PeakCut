@@ -7,9 +7,17 @@ import time
 
 import numpy as np
 
-from . import ai, config, games, usage, roman
+from . import ai, config, games, niches, usage, roman
 
 WINDOW_SEC, OVERLAP_SEC = 15 * 60, 60
+
+# What makes a clip worth posting, each marked 0 to 10 next to the one overall score, so a clip can be sorted by what
+# matters to the person (a hook-driven channel, a laugh-driven one) and its weak side is visible.
+DIMS = ("hook", "emotion", "surprise", "humor", "clarity", "payoff", "relatability", "shareability", "replay")
+DIM_HELP = {"hook": "the first seconds make a stranger stay", "emotion": "how strongly it makes you feel something",
+            "surprise": "how unexpected the turn is", "humor": "how funny it is", "clarity": "makes sense with no context",
+            "payoff": "the ending delivers on the setup", "relatability": "a stranger sees themselves in it",
+            "shareability": "someone would send it to a friend", "replay": "worth watching a second time"}
 
 SCHEMA = {
     "type": "ARRAY",
@@ -26,6 +34,7 @@ SCHEMA = {
             "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
             "highlight_words": {"type": "ARRAY", "items": {"type": "STRING"}},
             "reason": {"type": "STRING"},
+            "dims": {"type": "OBJECT", "properties": {d: {"type": "INTEGER"} for d in DIMS}},
         },
         "required": ["start", "end", "score", "hook", "title", "description", "hashtags", "reason"],
     },
@@ -60,6 +69,8 @@ Rules:
 - Do not pick intros, sponsor reads, "like and subscribe", or dead air.
 - Skip weak moments. Fewer strong clips beat many weak ones. Return [] if nothing is worth clipping.
 - score: 0-100, how likely a stranger keeps watching. Be honest; most clips are 50-80.
+- dims: the same clip marked 0 to 10 on each of: hook, emotion, surprise, humor, clarity, payoff, relatability, shareability, replay.
+  Mark each one on its own: a clip can be very clear and not funny at all. Most marks are 3 to 7.
 - hook: the big text shown on the video, at most two short lines. One short, complete sentence of 3 to 7 words
   (never more than 40 characters). It must make a stranger stop scrolling and want to see how it ends: tease the
   moment with curiosity or tension (what's at stake, what's about to go wrong, a question they need answered), be
@@ -180,6 +191,14 @@ def _fmt(lines):
                      for l in lines)
 
 
+def _dims(v) -> dict:
+    """{"dims": {name: 0..10}} for the marks the AI gave, or nothing when it gave none (or nonsense)."""
+    if not isinstance(v, dict):
+        return {}
+    got = {d: max(0, min(10, int(_num(v.get(d))))) for d in DIMS if isinstance(v.get(d), (int, float)) and not isinstance(v.get(d), bool)}
+    return {"dims": got} if len(got) >= 3 else {}
+
+
 def _tidy(c, s, e, game=None):
     """Whatever the AI answered, only this shape ever leaves here: clamped numbers, short link-free text."""
     cat = str(c.get("category", "other")).lower()
@@ -199,6 +218,7 @@ def _tidy(c, s, e, game=None):
         "hashtags": [t for t in tags if t][:8],
         "highlight_words": [roman.to_roman(_text(h, 30)) for h in words][:8],
         "reason": _text(c.get("reason"), 200),
+        **_dims(c.get("dims")),
     }
 
 
@@ -409,12 +429,12 @@ even if they are only mildly good. Still start on a full sentence and end after 
 
 
 def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=15, max_len=60, log=print, game=None,
-               force=False, focus=""):
+               force=False, focus="", chat=None, niche=""):
     """The best moments of a video, picked by the AI. With force, it is asked to return its best moments instead of
     none. Raises NoAI when it could not be reached at all. `focus`: what the person clipping wants (a campaign's
     "what to look for"); `game`: the game being played, for its own rules and tags."""
     z = loud_zscore(db)
-    lines = make_lines(words, z)
+    lines = make_lines(words, z, chat)
     if not lines:
         return [], {"model": None, "note": "No speech found."}
     found, used_model, tokens = [], None, 0
@@ -425,7 +445,7 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
         windows.append((t, min(duration, t + WINDOW_SEC)))
         t += WINDOW_SEC - OVERLAP_SEC
     per_window = max(2, min(8, int(np.ceil(max_clips * 1.5 / len(windows))) + 1))
-    extra = _game_rules(game)
+    extra = _game_rules(game) + niches.block(niche)
     for a, b in windows:
         chunk = [l for l in lines if a <= l["s"] < b]
         if len(chunk) < 3:
@@ -619,14 +639,14 @@ SIG_SCHEMA = {
 
 
 def judge_transcript(words, start, now, title="", uploader="", min_len=15, max_len=60, existing=(), n=2, must=False,
-                     game=None, timeout=None, focus=""):
+                     game=None, timeout=None, focus="", niche=""):
     """Judge 1: words only. Returns (clips, tokens)."""
     lines = make_lines(words)
     if len(lines) < 3:
         return [], 0
     prompt = (TRANSCRIPT_JUDGE.format(title=_safe(title) or "unknown", uploader=_safe(uploader) or "unknown", start=start, now=now,
                                       n=n, must=MUST_PICK if must else NOT_MUST)
-              + _game_rules(game) + _focus(focus)
+              + _game_rules(game) + niches.block(niche) + _focus(focus)
               + _rules(min_len, max_len, _fmt(lines)))
     out, _model, spent = ask_ai(prompt, purpose="Live: words judge", timeout=timeout)
     clips = []

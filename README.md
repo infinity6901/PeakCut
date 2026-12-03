@@ -15,6 +15,9 @@ creator's live stream and clip the highlights while the stream is still running.
   and the transcript.
 - **Hand-made live clips.** On a live recording, **Clip last 30s / 60s** and **Mark moment** (a clip from 25 seconds
   before the press to 10 after) start at once, without waiting for the AI.
+- **Chat on past videos.** A past YouTube stream's chat replay is read like live chat: moments where it got much
+  busier are marked for the AI, and a clip with no AI heading gets one from what chat felt. Only counts are kept,
+  never what anyone wrote. (`PEAKCUT_REPLAY_CHAT=0` turns it off. Twitch and Kick past streams are not read yet.)
 - **Editing a finished clip.** Change the big text, captions, style and trim (a filmstrip with two handles), and add
   music and pictures (see [Editing a clip](#editing-a-clip)).
 - **Workspaces per creator.** Channels, clip settings, posting rules and an activity log for each creator you clip.
@@ -132,10 +135,20 @@ Open a finished clip to change it. Nothing is re-made until you press **Update v
   **pictures** (PNG, JPG, WebP or GIF, up to 8 MB), each with a start and end second, a place and a size. The music
   loops, fades out at the end and sits under the clip's own sound, which is loudness-matched first. Files are kept
   per account in `data/users/<id>/studio/` (30 of each kind) and can be reused on other clips. The live preview shows
-  the pictures but not the music.
+  the pictures but not the music. Downloading several clips as a zip also gives each one a `.txt` with its title,
+  description and hashtags, for posting by hand.
 - **Watermark.** On the **Styles** page, upload one picture that goes on every clip, with a place, a size and how
   see-through it is. A campaign's own logo is used instead on that campaign's clips. Clips already made keep their
   look until they are made again.
+- **Kinds of content.** In a streamer's settings, *Kind of content* (gaming, just chatting or IRL, podcast or
+  interview, sports or live events) tells the AI what makes a good clip there and what to skip, for videos and live
+  checks. Add your own as `data/niches/<id>.json` (`name`, `description`, `what_counts`, `skip`, `min_len`,
+  `max_len`); a file with a built-in id replaces it.
+- **Handle on posted clips.** On the **Styles** page, *Handle on posted clips* puts a short line (your @handle) on the
+  copy that is uploaded, chosen per account, then per platform, then the account name, then a default. The clip you
+  download is never changed, the copy is made once and reused, and if making it fails the post goes out without it.
+- **Push-in.** Under Studio, tick *Push in on the loudest moment*: the picture zooms in 12% for a moment at the
+  loudest point of the clip (not the first second or the last two), under the captions. A silent clip gets none.
 - **Webcam.** With the gameplay layout, a clip whose webcam shows nobody is drawn without the webcam. If PeakCut
   cannot tell, it keeps the webcam.
 

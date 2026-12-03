@@ -171,6 +171,8 @@ def user_dir(uid: str) -> Path:
 
 
 # ---------------------------------------------------------------- the site
+# A past YouTube stream's chat replay is read to find moments chat reacted to (0: off).
+REPLAY_CHAT = env("PEAKCUT_REPLAY_CHAT", "1").strip().lower() not in ("0", "false", "no", "off")
 HOST = env("PEAKCUT_HOST", "127.0.0.1")
 PORT = int(env("PEAKCUT_PORT") or "8765")
 PUBLIC_URL = (env("PEAKCUT_PUBLIC_URL") or f"http://127.0.0.1:{PORT}").rstrip("/")   # e.g. https://peakcut.com

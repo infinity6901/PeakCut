@@ -10,7 +10,7 @@ import json
 
 import sqlalchemy as sa
 
-from . import accounts, alerts, config, creators, ctx, db, jobs, live, logs
+from . import accounts, alerts, config, creators, ctx, db, handlemark, jobs, live, logs
 
 log = logs.get("posting")
 _lock = threading.RLock()
@@ -271,7 +271,7 @@ def _post(p):
             raise accounts.PostError("The clip no longer exists or is not finished.", permanent=True)
         if not acc:
             raise accounts.PostError("That account was disconnected.", permanent=True)
-        path = Path(job["dir"]) / "clips" / clip["file"]
+        path = handlemark.path_for(Path(job["dir"]) / "clips" / clip["file"], acc)     # a copy with this account's text, if it has one
         creator = creators.get(job["creator"]) or dict(creators.DEFAULTS, name="clips")
         title, cap = clip.get("title") or clip.get("hook") or "Clip", _caption(clip, creator)
         if acc["platform"] == "youtube":

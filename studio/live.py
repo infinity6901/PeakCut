@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import (adskip, alerts, auth, brain, capture, config, creators, ctx, facecam, games, hashtags, jobs, load, media,
+from . import (adskip, alerts, auth, brain, capture, chatmood, config, creators, ctx, facecam, games, hashtags, jobs, load, media,
                render, transcribe, usage)
 
 # ":username!user@host PRIVMSG #channel :the message"
@@ -189,6 +189,8 @@ class Session:
         self.chat = collections.Counter()   # second -> messages
         self.chat_users = {}                 # second -> the people who talked, when it can be told
         self.chat_kept = 0                   # the second this was last pruned at
+        self.mood = {}                       # second -> {mood: messages}: what chat was feeling, never what it wrote
+        self.mood_kept = 0
         self.chat_total = 0
         self.chat_on = False
         self.last_check = 0.0
@@ -577,7 +579,9 @@ class Session:
                                 self.chat_total += 1
                                 # how many different people, not how many messages: a wave of the same
                                 # emotes is not a crowd getting excited
-                                who = _NICK.findall(line.decode("utf-8", "replace"))
+                                text = line.decode("utf-8", "replace")
+                                self._mood_add(second, text.split(" PRIVMSG #", 1)[-1].split(" :", 1)[-1])
+                                who = _NICK.findall(text)
                                 if who:
                                     self.chat_users.setdefault(second, set()).add(who[0].lower())
                                     self.chat_kept = _trim_names(self.chat_users, second, self.chat_kept)
@@ -586,6 +590,22 @@ class Session:
                 pass
             self.chat_on = False
             self.stop_flag.wait(5)
+
+    def _mood_add(self, second, text):
+        """Count one message's mood on this second (called under the lock). The text is not kept."""
+        m = chatmood.mood(text)
+        if m:
+            self.mood.setdefault(second, collections.Counter())[m] += 1
+            self.mood_kept = _trim_names(self.mood, second, self.mood_kept)
+
+    def chat_hook(self, a, b) -> str:
+        """A heading from what chat felt between seconds a and b of the recording, or ""."""
+        with self.lock:
+            got, total = collections.Counter(), 0
+            for t in range(int(a), int(b) + 1):
+                got.update(self.mood.get(t, {}))
+                total += self.chat.get(t, 0)
+        return chatmood.hook(got, total)
 
     KICK_EVERY = 3            # seconds between reads of a Kick channel's recent messages
 
@@ -605,12 +625,16 @@ class Session:
                     _, raw = profiles._get(f"https://kick.com/api/v2/channels/{slug}", "application/json")
                     room = int(json.loads(raw)["id"])
                 _, raw = profiles._get(f"https://kick.com/api/v2/channels/{room}/messages", "application/json")
-                ids = [str(m.get("id")) for m in ((json.loads(raw).get("data") or {}).get("messages") or []) if m.get("id")]
+                rows = [m for m in ((json.loads(raw).get("data") or {}).get("messages") or []) if m.get("id")]
+                ids = [str(m["id"]) for m in rows]
                 new = [i for i in ids if i not in seen]
                 if self.chat_on and new:                   # the first read is the backlog: not counted
                     with self.lock:
                         self.chat[int(self.samples / SR)] += len(new)
                         self.chat_total += len(new)
+                        for m in rows:
+                            if str(m["id"]) in new:
+                                self._mood_add(int(self.samples / SR), str(m.get("content") or ""))
                 seen.extend(new)
                 self.chat_on = True
                 self.stop_flag.wait(self.KICK_EVERY)
@@ -744,7 +768,7 @@ class Session:
         try:
             cands, tok = brain.judge_transcript(win, ws, now, title, up, st["min_len"], st["max_len"], self.job["clips"],
                                                 n=1 if every <= 2 else 2, must=must, focus=st.get("focus", ""),
-                                                game=self._game(), timeout=config.LIVE_AI_TIMEOUT)  # Auto (0) asks for one
+                                                game=self._game(), timeout=config.LIVE_AI_TIMEOUT, niche=st.get("niche", ""))  # Auto (0) asks for one
         except Exception as e:  # noqa: BLE001
             self.job["ai"]["last_error"] = str(e)[-200:]
             return self._verdict(verdict, "AI error: " + str(e)[-80:])
@@ -850,6 +874,8 @@ class Session:
                  captions=self.job["options"].get("captions", True), status="queued", version=0, made_at=time.time())
         if self.settings.get("look"):
             c.update(look=self.settings["look"], template=self.settings.get("template", ""))
+        if not str(c.get("hook") or "").strip():      # the AI gave none: what chat felt, if it felt something
+            c["hook"] = self.chat_hook(c["start"], c["end"])
         if self.job["options"].get("hook_text"):      # the person's own big text, in place of the AI's
             c["hook"] = self.job["options"]["hook_text"]
         if self.job["options"].get("description_text"):

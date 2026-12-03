@@ -658,6 +658,38 @@ PIC_AT = {"tl": "40:60", "tc": "(W-w)/2:60", "tr": "W-w-40:60", "mc": "(W-w)/2:(
 LOGO_STILL, LOGO_MOVING = (".png", ".jpg", ".jpeg", ".webp"), (".gif", ".mp4", ".mov", ".webm")
 
 
+PUNCH_MAX, PUNCH_UP, PUNCH_HOLD, PUNCH_DOWN = 0.12, 0.15, 0.5, 0.3     # how far, and for how long (seconds)
+
+
+def _punch(t0: float) -> str:
+    """A filter that pushes in by 12% starting at t0 seconds, holds a moment and eases back out, then crops to frame size."""
+    a, b, c = t0 + PUNCH_UP, t0 + PUNCH_UP + PUNCH_HOLD, t0 + PUNCH_UP + PUNCH_HOLD + PUNCH_DOWN
+    z = (f"(1+{PUNCH_MAX}*(between(t,{t0:.2f},{a:.2f})*(t-{t0:.2f})/{PUNCH_UP}+between(t,{a:.2f},{b:.2f})"
+         f"+between(t,{b:.2f},{c:.2f})*(1-(t-{b:.2f})/{PUNCH_DOWN})))")
+    return f"scale=w='trunc({W}*{z}/2)*2':h='trunc({H}*{z}/2)*2':eval=frame,crop={W}:{H}"
+
+
+def peak_second(src, start: float, length: float) -> float | None:
+    """Where in the clip (seconds from its start) the sound is loudest, ignoring the first second and the last two.
+    None when it cannot be told."""
+    import numpy as np
+    try:
+        p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{length:.2f}", "-i", str(src), "-vn",
+                            "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True, timeout=120, creationflags=NO_WINDOW)
+    except (subprocess.SubprocessError, OSError):
+        return None
+    pcm = np.frombuffer(p.stdout[: len(p.stdout) // 2 * 2], dtype=np.int16).astype(np.float32)
+    step = 2000                                              # a quarter of a second
+    n = len(pcm) // step
+    if n < 8:
+        return None
+    rms = np.sqrt((pcm[: n * step].reshape(n, step) ** 2).mean(axis=1))
+    lo, hi = 4, max(5, n - 8)                                # not in the first second, and room to finish before the end
+    if hi <= lo or rms[lo:hi].max() < 200:                   # silence: nothing to push in on
+        return None
+    return float((lo + int(np.argmax(rms[lo:hi]))) * 0.25)
+
+
 def _logo(logo, n):
     """ffmpeg inputs and the filter that scales this logo for input n. A full-frame one (a 1080x1920 template with the
     logo already in place) covers the whole clip; any other sits in a corner, clear of the heading and the captions."""
@@ -732,6 +764,10 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     layout, fg_h, hook_y, cap_y = geometry(seen_w, seen_h, want)
     if podcast:
         layout, hook_y, cap_y = "podcast", 200, H // 2
+    if clip.get("punch"):
+        t = peak_second(src, start, end - start)
+        if t is not None:
+            extras = {**extras, "punch": t}
     cam = None if podcast else cam_plan(look.get("cam"), look.get("cam_src") or extras.get("cam"), src_w, src_h)   # drawn on the style, else found
     # The gameplay layout: the webcam (found in pixels of the source, clip["facecam"]) in the top corner of the game,
     # and the heading just below it. With a style's own cam box, that box is used instead.
@@ -785,7 +821,11 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
         fc = cam_filter(cam, layout, fg_h, crop, frame)
     else:
         fc = _filter(layout, fg_h, face).replace("[0:v]", "[0:v]" + crop, 1)
-    fc += f"[v0]ass={name}.ass:fontsdir=f[v1]"
+    punch = extras.get("punch")
+    if punch is not None:                                  # a quick push-in on the loudest moment, under the text
+        fc += f"[v0]{_punch(float(punch))}[vz];[vz]ass={name}.ass:fontsdir=f[v1]"
+    else:
+        fc += f"[v0]ass={name}.ass:fontsdir=f[v1]"
     logo = extras.get("logo")
     if logo and Path(logo.get("path", "")).is_file():
         args, scale, at = _logo(logo, n)

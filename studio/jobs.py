@@ -12,7 +12,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import addons, ai, brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, logs, media, quality, render, roman, safe, templates, transcribe, usage
+from . import addons, ai, brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, logs, media, quality, render, replaychat, roman, safe, templates, transcribe, usage
 
 log = logs.get("jobs")
 _step: dict = {}          # (video, clip) -> what that clip is doing right now, for the log when one is stopped
@@ -561,6 +561,8 @@ def request_render(jid, cid, changes: dict):
         new["template"] = ""
     if "hashtags" in changes:
         new["hashtags"] = _tags(changes["hashtags"])
+    if "punch" in changes:                           # a push-in on the loudest moment
+        new["punch"] = bool(changes["punch"])
     if "music" in changes:                           # the Studio part: a track and pictures on the clip
         new["music"] = addons.clean_music(changes["music"])
     if "pictures" in changes:
@@ -1129,6 +1131,23 @@ def _piece_again(job, clip):
     job.setdefault("height", meta["height"])
 
 
+def _replay_chat(job, d):
+    """The chat replay of this video as a replaychat.Chat, or None (not a YouTube link, no replay, too little chat)."""
+    src = job.get("source") or {}
+    if not config.REPLAY_CHAT or src.get("type") != "url" or not job.get("duration") or not media.is_youtube(src.get("url") or ""):
+        return None
+    try:
+        _set(job, stage="Reading the chat replay")
+        ch = replaychat.Chat(replaychat.fetch(src["url"], d), float(job["duration"]))
+    except Exception:  # noqa: BLE001 - chat is a bonus signal: the video is clipped without it
+        log.warning("Chat replay failed", exc_info=True)
+        return None
+    if not ch.usable():
+        return None
+    log.info("Video %s: chat replay of %d messages is used", job.get("id"), ch.msgs)
+    return ch
+
+
 PIECE_TRIES = (0, 20, 60)   # seconds waited before each try at a clip's stretch
 
 
@@ -1232,6 +1251,12 @@ def _run_job(job):
             game = ""
     if not game:
         game = games.detect(job["title"], src.get("name"))[0] or ""
+    niche = ""
+    if job.get("creator"):
+        try:
+            niche = (creators.get(job["creator"]) or {}).get("niche") or ""
+        except Exception:  # noqa: BLE001
+            niche = ""
     if game and job.get("game") != game:
         job["game"] = game
     t0 = time.time()
@@ -1427,6 +1452,7 @@ def _run_job(job):
     # The ad breaks and static screens of the whole video, found once. It reads the video end to end,
     # so it is done here rather than for each clip, and only when asked for.
     statics = quality.static_ranges(job.get("source_path") or "") if config.SKIP_STATIC else []
+    chat = _replay_chat(job, d)           # a past stream's chat replay: where chat got busier, when there is one
     for bi, (a, b) in enumerate(blocks):
         if bi < done_blocks:
             continue                      # transcribed and checked by the AI before the restart
@@ -1459,7 +1485,8 @@ def _run_job(job):
         try:
             found, ai = brain.find_clips(bw, db[s0: s0 + int((b - a) / 16000) + 1], (b - a) / 16000, job["title"],
                                          job["uploader"], quota, int(o["min_len"]), int(o["max_len"]), notes.append,
-                                         game=game, force=bool(o.get("force")), focus=o.get("focus", ""))
+                                         game=game, force=bool(o.get("force")), focus=o.get("focus", ""), niche=niche,
+                                         chat=(lambda s_, e_, sh=shift: chat.spike(s_ + sh, e_ + sh)) if chat else None)
         except brain.NoAI as e:
             if not job["clips"]:
                 raise RuntimeError(f"No clips were made. {e}") from e
@@ -1487,6 +1514,8 @@ def _run_job(job):
                      captions=o.get("captions", True), status="queued", version=0)
             if o.get("look"):
                 c.update(look=o["look"], template=o.get("template", ""))
+            if chat and not str(c.get("hook") or "").strip():     # the AI gave none: what chat felt, if it felt something
+                c["hook"] = chat.hook(c["start"], c["end"])
             if o.get("hook_text"):        # the person's own big text, on every clip, in place of the AI's
                 c["hook"] = o["hook_text"]
             if o.get("description_text"):  # ...and their own description, exactly as written

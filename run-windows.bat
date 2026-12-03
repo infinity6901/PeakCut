@@ -22,5 +22,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
+python -m studio.doctor
+echo.
 python -m studio.server
 pause

@@ -1717,6 +1717,8 @@ a.cw-r:hover{background:#EDE3DB}a.cw-r:hover>svg{color:var(--text)}
 .fs-h::after{content:"";position:absolute;left:5px;right:5px;top:22px;bottom:22px;border-left:2px solid #fff9;border-right:2px solid #fff9}
 .fs-h.l{left:var(--s)}.fs-h.r{left:var(--e)}.fs-h:focus-visible{outline:2px solid #fff;outline-offset:1px}
 .pv-pic{position:absolute;height:auto;pointer-events:none;opacity:.95}
+.ce3-dims{margin:6px 0}.ce3-dims summary{cursor:pointer;font-size:12.5px;color:var(--dim)}.dm{display:grid;grid-template-columns:96px 1fr 22px;gap:8px;align-items:center;font-size:12px;margin:4px 0}.dm i{height:6px;border-radius:3px;background:#8882;overflow:hidden}.dm b{display:block;height:100%;background:var(--brand)}.dm em{font-style:normal;text-align:right}
+.doc summary{cursor:pointer;display:flex;gap:10px;align-items:center}.doc-row{display:flex;gap:10px;padding:8px 0;border-top:1px solid #8882}.doc-row i svg{width:16px;height:16px}.doc-row.fail i{color:#e5484d}.doc-row.warn i{color:#d9822b}.doc-row.ok i{color:#2fa36b}
 .st-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.st-row label{display:flex;gap:4px;align-items:center;font-size:12px}
 .st-row input[type=number]{width:64px}.st-th{width:34px;height:34px;object-fit:contain;border-radius:6px;background:#8883}
 .st-tl{position:relative;height:28px;border-radius:8px;background:#8881;margin:6px 0;overflow:hidden}.st-tl i{position:absolute;height:6px;border-radius:3px;background:var(--brand);margin-top:3px}
@@ -2348,6 +2350,9 @@ const I = {
  "cal": "<path d=\"M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Z\"/>",
  "cal_f": "<path d=\"M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,48H48V48H72v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24Z\"/>"
 };
+const DIM_NAMES = {hook: "Hook", emotion: "Emotion", surprise: "Surprise", humor: "Humor", clarity: "Clarity", payoff: "Payoff", relatability: "Relatability", shareability: "Shareability", replay: "Replay value"};
+const DIM_TIPS = {hook: "the first seconds make a stranger stay", emotion: "how strongly it makes you feel something", surprise: "how unexpected the turn is", humor: "how funny it is", clarity: "makes sense with no context", payoff: "the ending delivers on the setup", relatability: "a stranger sees themselves in it", shareability: "someone would send it to a friend", replay: "worth watching a second time"};
+const dimsHtml = c => c.dims ? `<details class="ce3-dims"><summary>Why this score</summary>${Object.entries(DIM_NAMES).filter(([k]) => k in c.dims).map(([k, n]) => `<div class="dm" title="${esc(DIM_TIPS[k])}"><span>${n}</span><i><b style="width:${c.dims[k] * 10}%"></b></i><em>${c.dims[k]}</em></div>`).join("")}<p class="help">The AI marks each part 0 to 10. They guide, they do not predict views.</p></details>` : "";
 const ic = n => `<svg viewBox="0 0 256 256" aria-hidden="true">${I[n]}</svg>`;
 const navIc = (n, v) => ic(S.view === v && I[n + "_f"] ? n + "_f" : n);
 const fmt = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); };
@@ -3560,7 +3565,7 @@ function go(v, tab, fromHistory) {
   if (v === "overview") { view.innerHTML = `<div id="homeLive"></div><div id="homeCamps"></div><div id="ov"></div>`; drawHomeLive(); loadHomeLive(); drawHomeCamps(); if (!S.cp.rows || Date.now() - (S.cp.at || 0) > 600000) loadCampaigns(); }
   else if (v === "library") view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
-  else if (v === "usage") { view.innerHTML = `<div id="aikey"></div><div id="usage"></div>`; drawAiKey(); loadUsage(); }
+  else if (v === "usage") { view.innerHTML = `<div id="doctor"></div><div id="aikey"></div><div id="usage"></div>`; drawDoctor(); drawAiKey(); loadUsage(); }
   else if (v === "styles") view.innerHTML = `<div class="sty-page" id="setbody"><div class="set-load">Loading…</div></div>`;
   else if (v === "discover" && S.dzv === "mine") view.innerHTML = myStreamers();
   else if (v === "discover") { view.innerHTML = discoverPage(); discoverWire(); loadDiscover(); }
@@ -4327,6 +4332,7 @@ function drawCreatorForm() {
       <div class="fields"><div class="f">Style${tplChip("cf_tpl", tplOf(c.template) ? c.template : S.tpl.default, {k: "template"})}</div>
         <label class="sw span"><input type="checkbox" data-k="captions" ${c.captions === false ? "" : "checked"}>Generate captions</label>
         <label class="f">Game<input data-k="game" value="${esc(c.game || "")}" placeholder="Read from the title"><small class="sub" style="font-weight:400">Left empty, the game is read from the stream's title. Set it for a streamer whose title says nothing: GTA 6, Fortnite, Elden Ring.</small></label>
+        <label class="f">Kind of content<select data-k="niche"><option value="">Not set</option>${(S.niches || []).map(n => `<option value="${esc(n.id)}"${c.niche === n.id ? " selected" : ""}>${esc(n.name)}</option>`).join("")}</select><small class="sub" style="font-weight:400">Tells the AI what makes a good clip for this kind of stream${(S.niches || []).find(n => n.id === c.niche) ? `: ${esc((S.niches.find(n => n.id === c.niche)).description)} Clips of ${S.niches.find(n => n.id === c.niche).min_len} to ${S.niches.find(n => n.id === c.niche).max_len} seconds work best.` : "."}</small></label>
         <label class="f">Shortest clip (seconds)<input data-k="min_len" type="number" value="${c.min_len}"></label>
         <label class="f">Longest clip (seconds)<input data-k="max_len" type="number" value="${c.max_len}"></label>
         <label class="f">Clips per video<input data-k="max_clips" type="number" value="${c.max_clips}"></label>
@@ -4914,13 +4920,14 @@ function schPick() {      // the filters and the clip grid
   put($("#schfs"), `${crs.length > 1 ? opt("cr", "All streamers", crs.map(c => [c.id, c.name])) : ""}
     ${jobsIn.length > 1 ? opt("job", "All videos", jobsIn.map(j => [j.id, (j.title || j.source?.name || "Video").slice(0, 60)])) : ""}
     ${cps.length ? opt("camp", "Any campaign", [["-", "No campaign"], ...cps.map(c => [c.key, c.name])]) : ""}
-    <select data-sf="sort" aria-label="Sort"><option value="new"${f.sort === "new" ? " selected" : ""}>Newest</option><option value="score"${f.sort === "score" ? " selected" : ""}>Best score</option><option value="fresh"${f.sort === "fresh" ? " selected" : ""}>Not scheduled first</option></select>`);
+    <select data-sf="sort" aria-label="Sort"><option value="new"${f.sort === "new" ? " selected" : ""}>Newest</option><option value="score"${f.sort === "score" ? " selected" : ""}>Best score</option><option value="fresh"${f.sort === "fresh" ? " selected" : ""}>Not scheduled first</option>${Object.entries(DIM_NAMES).map(([k, n]) => `<option value="d:${k}"${f.sort === "d:" + k ? " selected" : ""}>Best ${n.toLowerCase()}</option>`).join("")}</select>`);
   const busy = new Set((schState().data?.posts || []).filter(p => p.status !== "cancelled" && p.status !== "failed").map(p => p.job + "/" + p.clip));
   const q = f.q.trim().toLowerCase();
   let list = all.filter(({j, c, cp}) => (!f.cr || j.creator === f.cr) && (!f.job || j.id === f.job)
     && (!f.camp || (f.camp === "-" ? !cp : cp?.key === f.camp))
     && (!q || `${c.title || ""} ${c.hook || ""} ${j.title || ""} ${S.creators.find(x => x.id === j.creator)?.name || ""}`.toLowerCase().includes(q)));
   if (f.sort === "score") list.sort((x, y) => (y.c.score || 0) - (x.c.score || 0));
+  else if (f.sort?.startsWith("d:")) list.sort((x, y) => (y.c.dims?.[f.sort.slice(2)] ?? -1) - (x.c.dims?.[f.sort.slice(2)] ?? -1));
   if (f.sort === "fresh") list.sort((x, y) => busy.has(x.j.id + "/" + x.c.id) - busy.has(y.j.id + "/" + y.c.id));
   put($("#schpick"), list.length ? list.map(({j, c, cp}) => { const on = a.j === j.id && a.c === c.id, used = busy.has(j.id + "/" + c.id);
     return `<button type="button" class="sch-pc${on ? " on" : ""}" data-act="schpick" data-j="${esc(j.id)}" data-c="${esc(c.id)}">
@@ -5085,6 +5092,14 @@ document.addEventListener("drop", e => {
 // Three steps: pick the service, paste the key, pick a model. As soon as a key is pasted (or one is already saved),
 // the service is asked which text models that key can use, and the person picks from that list. Typing a model id is
 // only offered when the service gives no list (a custom or local service) or for a model the list doesn't show.
+// The setup check: what this computer has and lacks (studio/doctor.py). Open on its own only when something needs attention.
+async function drawDoctor() {
+  const box = $("#doctor"); if (!box) return;
+  let d; try { d = await api("/api/doctor"); } catch { return; }
+  const mark = {ok: "check", warn: "warn", fail: "warn"};
+  box.innerHTML = `<details class="card doc"${d.fail || d.warn ? " open" : ""}><summary><b>Setup check</b> <span class="pill ${d.fail ? "bad" : d.warn ? "warn" : "ok"}">${d.fail ? d.fail + " to fix" : d.warn ? d.warn + " to look at" : "All good"}</span></summary>
+    ${d.checks.map(c => `<div class="doc-row ${c.level}"><i>${ic(mark[c.level])}</i><div><b>${esc(c.name)}</b>${c.detail ? ` <span class="sub">${esc(c.detail)}</span>` : ""}${c.fix && c.level !== "ok" ? `<p class="help">${esc(c.fix)}</p>` : ""}</div></div>`).join("")}</details>`;
+}
 async function drawAiKey() {
   const box = $("#aikey"); if (!box) return;
   if (!S.status.user?.is_admin) { box.innerHTML = ""; return; }
@@ -5511,8 +5526,32 @@ function drawTplTab(body) {
   body.innerHTML = `<section class="set-sec tpl-sec"><div class="tpl-top"><span class="grow"></span><button class="btn sm ghost" data-act="tplvideo">${ic("film")}Preview video</button><button class="btn primary sm" data-act="tplnew">${ic("plus")}New style</button></div>
     ${S.tpl.own.length ? `<h3 class="tpl-h">Yours</h3><div class="tpl-grid">${S.tpl.own.map(tplCard).join("")}</div>` : ""}
     <h3 class="tpl-h">Ready-made</h3><div class="tpl-grid">${S.tpl.builtin.map(tplCard).join("")}</div></section>
-    <section class="set-sec"><div id="wmcard"></div></section>`;
-  drawWatermark();
+    <section class="set-sec"><div id="wmcard"></div></section>
+    <section class="set-sec"><div id="hmcard"></div></section>`;
+  drawWatermark(); drawHandleMark();
+}
+// A line of text (a handle) put on the copy of a clip that is posted, per platform or account. The saved clip is not changed.
+async function drawHandleMark() {
+  const box = $("#hmcard"); if (!box) return;
+  let w; try { w = await api("/api/watermark-text"); } catch { return; }
+  const opt = (list, v) => list.map(([k, l]) => `<option value="${k}"${String(k) === String(v) ? " selected" : ""}>${l}</option>`).join("");
+  box.innerHTML = `<h3 class="tpl-h">Handle on posted clips</h3>
+    <p class="help">A short line, like your @handle, put on the video when it is posted. It is added to the copy that is uploaded; the clip you download is not changed. An account's own text wins, then its platform's, then the account name, then the default below.</p>
+    <label class="st-row"><input type="checkbox" data-hm="enabled"${w.enabled ? " checked" : ""}> Put text on posted clips</label>
+    ${w.enabled ? `<div class="st-row"><label class="f">Default text<input data-hm="text" maxlength="${w.max}" value="${esc(w.text)}" placeholder="@yourname"></label>
+      <label class="f">Place<select data-hm="style">${opt([["low", "Low, above the captions"], ["center", "Middle"], ["drift", "Drifting"]], w.style)}</select></label>
+      <label class="f">Size<select data-hm="size">${opt([["s", "Small"], ["m", "Medium"], ["l", "Large"]], w.size)}</select></label>
+      <label class="f">See-through<select data-hm="opacity">${opt([[100, "None"], [60, "A little"], [35, "A lot"]], [100, 60, 35].reduce((a, b) => Math.abs(b - w.opacity) < Math.abs(a - w.opacity) ? b : a, 100))}</select></label></div>
+      ${["youtube", "instagram", "tiktok"].map(pf => `<div class="st-row"><label class="f" style="min-width:260px">${esc(pf[0].toUpperCase() + pf.slice(1))} text<input data-hmp="${pf}" maxlength="${w.max}" value="${esc(w.platforms[pf] || "")}" placeholder="Same as the default"></label></div>`).join("")}
+      ${w.account_list.length ? `<h4 class="tpl-h">Per account</h4>${w.account_list.map(a => `<div class="st-row"><label class="f" style="min-width:260px">${esc(a.label)}: ${esc(a.name)}<input data-hma="${esc(a.id)}" maxlength="${w.max}" value="${a.text === "off" ? "" : esc(a.text)}" placeholder="${a.text === "off" ? "Off for this account" : "Shows: " + esc(a.shows || "nothing")}"${a.text === "off" ? " disabled" : ""}></label>
+        <label><input type="checkbox" data-hmo="${esc(a.id)}"${a.text === "off" ? " checked" : ""}> None on this account</label></div>`).join("")}` : ""}` : ""}`;
+  const put = async body => { try { await send("/api/watermark-text", body, "PUT"); } catch (err) { toast(err.message, "bad"); } return drawHandleMark(); };
+  box.onchange = e => {
+    const t = e.target;
+    if (t.dataset.hm) return put({[t.dataset.hm]: t.type === "checkbox" ? t.checked : t.dataset.hm === "opacity" ? Number(t.value) : t.value});
+    if (t.dataset.hmp) return put({platforms: Object.fromEntries($$("[data-hmp]", box).map(i => [i.dataset.hmp, i.value]))});
+    if (t.dataset.hma || t.dataset.hmo) return put({accounts: Object.fromEntries($$("[data-hma]", box).map(i => [i.dataset.hma, $(`[data-hmo="${CSS.escape(i.dataset.hma)}"]`, box).checked ? "off" : i.value]))});
+  };
 }
 // A watermark: one picture on every clip that has no campaign logo of its own.
 async function drawWatermark() {
@@ -6092,6 +6131,7 @@ function drawClipDlg(full) {
         <div class="ce3-f"><label>Title <small id="cdsaved"></small><button type="button" class="btn sm ghost ce3-ai" data-act="writetext">${ic("bolt")}Write again with AI</button></label><input data-tx="title" maxlength="100" value="${esc(c.title)}" placeholder="What the post is called"></div>
         <div class="ce3-f"><label>Caption</label><textarea data-tx="description" rows="3" maxlength="2000" placeholder="Write a caption">${esc(c.description)}</textarea></div>
         <div class="ce3-f"><label>Hashtags</label><input data-tx="hashtags" value="${esc((c.hashtags || []).map(t => "#" + t).join(" "))}" placeholder="#gaming #clips"></div>
+        ${dimsHtml(c)}
         ${["done", "error"].includes(c.status) ? `<div class="ce3-f" id="cdtrim" hidden></div><div class="ce3-f" id="cdstudio"></div>` : ""}
         ${["done", "error"].includes(c.status) ? `<div class="ce3-f"><label>Style</label><div class="ce3-tpl">${tplChip("cd_tpl", tplOf(c.template) ? c.template : "", {made: !tplOf(c.template)})}
           <button class="btn sm primary" data-act="cdremake"${c.status === "error" ? "" : " hidden"}>${ic("scissors")}Make again</button></div>
@@ -6125,6 +6165,7 @@ async function cdStudioInit() {
   }
   cdStudioDraw();
 }
+const STUDIO_DEFAULT = {music: null, pictures: [], punch: false};
 const STUDIO_POS = [["tl", "Top left"], ["tc", "Top centre"], ["tr", "Top right"], ["mc", "Middle"], ["bl", "Bottom left"], ["bc", "Bottom centre"], ["br", "Bottom right"]];
 function cdStudioDraw() {
   const box = $("#cdstudio"), c = jobOf(D.jid)?.clips.find(x => x.id === D.cid); if (!box || !c || !D.studio) return;
@@ -6144,11 +6185,12 @@ function cdStudioDraw() {
       <button type="button" class="btn sm ghost" data-stx="premove" aria-label="Remove picture">${ic("x")}</button></div>`).join("")}
     <div class="st-row"><select data-st="padd" aria-label="Add a picture"${pics.length >= 6 ? " disabled" : ""}><option value="">Add a picture…</option>${opt(D.studio.pictures.map((x, i) => [x.file, "Picture " + (D.studio.pictures.length - i)]), "")}</select>
       <label class="btn sm">${ic("up")}Upload picture<input type="file" data-up="pictures" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label></div>
+    <label class="st-row"><input type="checkbox" data-st="punch"${cdVal(c, "punch") ? " checked" : ""}> Push in on the loudest moment</label>
     <p class="help">Times are seconds from the start of the clip. Press Update video to make the new version.</p>`;
 }
 function cdStudioSet(k, v) {
   const c = jobOf(D.jid)?.clips.find(x => x.id === D.cid); if (!c) return;
-  if (JSON.stringify(v) === JSON.stringify(c[k] ?? (k === "music" ? null : []))) delete D.draft[k]; else D.draft[k] = v;
+  if (JSON.stringify(v) === JSON.stringify(c[k] ?? STUDIO_DEFAULT[k])) delete D.draft[k]; else D.draft[k] = v;
   if (D.view !== "preview" && k) cdView("preview");
   cdPaint(); cdStudioDraw();
 }
@@ -6165,6 +6207,7 @@ async function cdStudioChange(e) {
   }
   const k = t.dataset.st; if (!k) return;
   const pics = (cdVal(c, "pictures") || []).map(p => ({...p})), i = Number(t.closest("[data-i]")?.dataset.i);
+  if (k === "punch") return cdStudioSet("punch", t.checked);
   if (k === "music") return cdStudioSet("music", t.value ? {file: t.value, volume: cdVal(c, "music")?.volume ?? 25} : null);
   if (k === "volume") return cdStudioSet("music", {...cdVal(c, "music"), volume: Number(t.value)});
   if (k === "padd") { if (!t.value) return; pics.push({file: t.value, start: 0, end: Math.min(5, cdVal(c, "end") - cdVal(c, "start")), pos: "tr", size: 30}); return cdStudioSet("pictures", pics); }
@@ -6263,7 +6306,7 @@ function cdSync() {        // the controls and the draft bar follow the draft
   const l = $("#cdlen"); if (l) l.textContent = fmt(Math.max(0, cdVal(c, "end") - cdVal(c, "start")));
   cdStripSync();
   const changed = ["hook", "style", "layout", "start", "end"].some(k => k in D.draft && String(D.draft[k]) !== String(c[k]))
-    || ["music", "pictures"].some(k => k in D.draft && JSON.stringify(D.draft[k]) !== JSON.stringify(c[k] ?? (k === "music" ? null : [])));
+    || ["music", "pictures", "punch"].some(k => k in D.draft && JSON.stringify(D.draft[k]) !== JSON.stringify(c[k] ?? STUDIO_DEFAULT[k]));
   const bar = $("#cddraft"); if (bar) bar.hidden = !changed;
   if (!changed && D.view === "preview") cdView("video");
 }
@@ -6923,7 +6966,7 @@ document.addEventListener("click", async e => {
     if (a === "cdupdate" || a === "cdcopy") {
       const j = jobOf(D.jid), c = j?.clips.find(x => x.id === D.cid), body = {};
       ["hook", "style", "layout", "start", "end"].forEach(k => body[k] = cdVal(c, k));
-      body.music = cdVal(c, "music") || null; body.pictures = cdVal(c, "pictures") || [];
+      body.music = cdVal(c, "music") || null; body.pictures = cdVal(c, "pictures") || []; body.punch = !!cdVal(c, "punch");
       if (a === "cdupdate") { await send(`/api/jobs/${D.jid}/clips/${D.cid}/render`, body); toast("Updating the video. Posts wait for the new version.", "ok"); D.draft = {}; await tick(); return drawClipDlg(true); }
       const r = await send(`/api/jobs/${D.jid}/clips/${D.cid}/copy`, body); D.draft = {}; await send(`/api/jobs/${D.jid}/clips/${D.cid}`, {draft: {}}, "PATCH");
       toast("Making a new clip. This one stays as it is.", "ok"); await tick(); if (r?.clip) { D.cid = r.clip; drawClipDlg(true); } return;
@@ -7025,7 +7068,7 @@ $("#main").addEventListener("scroll", () => $(".topbar").classList.toggle("stuck
   setTimeout(() => whatsNewOnce(false, firstTour), 700);
   checkNew(true);
   if (!S.cp.rows) loadCampaigns();          // for the count beside Campaigns in the sidebar
-  Promise.all([loadMyCamps(), loadTpls()]).then(() => { drawShell(); drawCampBar(); if (S.view === "campaigns") drawCampView(); if (creator() && S.ctab === "campaign") drawCreatorForm(); if ($("#add")) drawAdd(S.view === "overview" ? "hero" : "compact"); });
+  Promise.all([loadMyCamps(), loadTpls(), api("/api/niches").then(n => { S.niches = n; }).catch(() => {})]).then(() => { drawShell(); drawCampBar(); if (S.view === "campaigns") drawCampView(); if (creator() && S.ctab === "campaign") drawCreatorForm(); if ($("#add")) drawAdd(S.view === "overview" ? "hero" : "compact"); });
   setInterval(async () => { try { S.status = await api("/api/status"); drawShell(); if (S.view === "overview") drawOverview(); checkNew(); checkRelease(); } catch {} }, 15000);
   setInterval(() => { if (S.view === "schedule" && !document.hidden && !$("#formdlg").open && !$("#schdlg").open) loadSchedule(); }, 30000);   // posts going out, views coming in
   if (S.view !== "overview" && S.view !== "discover") Promise.all([loadFamous(), loadLive()]).then(drawShell);

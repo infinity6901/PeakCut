@@ -120,7 +120,15 @@ def main() -> int:
                 ("posting: side by side, refusals, waiting and trying again", ["tests/test_posting.py"]),
                 ("mark a moment, empty webcam, several AI keys, watermark", ["tests/test_features.py"]),
                 ("Studio: music and pictures on a clip", ["tests/test_studio.py"]),
-                ("Studio on a live clip, made again with and without", ["tests/test_studio_live.py"])]
+                ("Studio on a live clip, made again with and without", ["tests/test_studio_live.py"]),
+                ("the setup check", ["tests/test_doctor.py"]),
+                ("chat moods give a clip a heading when the AI gave none", ["tests/test_chatmood.py"]),
+                ("clip scores on nine parts", ["tests/test_dims.py"]),
+                ("chat replay of past YouTube streams", ["tests/test_replaychat.py"]),
+                ("downloaded clips come with their post text", ["tests/test_export.py"]),
+                ("push-in on the loudest moment", ["tests/test_punch.py"]),
+                ("text on the posted copy of a clip", ["tests/test_handlemark.py"]),
+                ("kinds of content (niches) for the AI", ["tests/test_niches.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")

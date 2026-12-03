@@ -41,8 +41,9 @@ with ctx.as_user(a.id):
     for ext in ("mp4", "jpg"): (cl / f"clip03.{ext}").write_bytes(b"x" * 1000)
     jobs.save(j1)
     z = account.zip_clips([(j1["id"], "clip02"), (j1["id"], "clip03"), (j2["id"], "clip01"), ("nope", "x")])
-    names = zipfile.ZipFile(z).namelist()
-    check("several clips download as one zip with distinct names", len(names) == 3 and len(set(names)) == 3, str(names))
+    allnames = zipfile.ZipFile(z).namelist()
+    names = [n for n in allnames if n.endswith(".mp4")]      # each clip with a title also comes with its .txt
+    check("several clips download as one zip with distinct names", len(names) == 3 and len(set(allnames)) == len(allnames), str(allnames))
     check("a clip is saved under its title", account.clip_title_name({"title": "Kai's Epic Shootout – Got Him!", "hook": "X"}, "clip01") == "Kais Epic Shootout  Got Him", account.clip_title_name({"title": "Kai's Epic Shootout – Got Him!"}))
     check("...or its hook, or its id when it has neither", (account.clip_title_name({"hook": "WOW"}, "clip02"), account.clip_title_name({}, "clip03"), account.clip_title_name({"title": "???"}, "clip04")) == ("WOW", "clip03", "clip04"))
     r = account.delete_many([j1["id"], j3["id"]], [(j2["id"], "clip01"), (j1["id"], "clip02")])
