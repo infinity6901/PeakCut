@@ -12,7 +12,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import addons, ai, brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, logs, media, quality, render, replaychat, roman, safe, templates, transcribe, usage
+from . import addons, ai, brain, config, creators, ctx, facecam, fetch_model, games, hookbank, hashtags, load, logs, media, quality, render, replaychat, roman, safe, templates, transcribe, usage
 
 log = logs.get("jobs")
 _step: dict = {}          # (video, clip) -> what that clip is doing right now, for the log when one is stopped
@@ -456,6 +456,11 @@ def update_text(jid, cid, changes: dict):
             clip[k] = str(changes[k] or "")[:n]
     if "hashtags" in changes:
         clip["hashtags"] = _tags(changes["hashtags"])
+    if "search_tags" in changes:
+        v = changes["search_tags"]
+        clip["search_tags"] = brain._phrases(v if isinstance(v, list) else str(v or "").split(","))
+    if "pinned_comment" in changes:
+        clip["pinned_comment"] = " ".join(str(changes["pinned_comment"] or "").split())[:100]
     if "draft" in changes:
         d = changes["draft"] if isinstance(changes["draft"], dict) else {}
         keep = {}
@@ -477,7 +482,7 @@ def update_text(jid, cid, changes: dict):
     save(job)
     f = Path(job["dir"]) / "clips" / f"{cid}.json"
     if f.parent.is_dir():
-        f.write_text(json.dumps({k: clip.get(k) for k in ("title", "description", "hashtags", "hook", "start", "end", "score")}, indent=1), encoding="utf-8")
+        f.write_text(json.dumps({k: clip.get(k) for k in ("title", "description", "hashtags", "search_tags", "pinned_comment", "hook", "start", "end", "score")}, indent=1), encoding="utf-8")
     return clip
 
 
@@ -594,6 +599,11 @@ def save_post_text(job, clip, changes: dict):
     text = {k: str(changes[k] or "")[:{"title": 100, "description": 2000}[k]] for k in ("title", "description") if k in changes}
     if "hashtags" in changes:
         text["hashtags"] = clean_hashtags(changes["hashtags"])
+    if "search_tags" in changes:
+        v = changes["search_tags"]
+        text["search_tags"] = brain._phrases(v if isinstance(v, list) else str(v or "").split(","))
+    if "pinned_comment" in changes:
+        text["pinned_comment"] = " ".join(str(changes["pinned_comment"] or "").split())[:100]
     if clip.get("hashtags_in_description") and not clip.get("fixed_description") and text:
         # This clip's description ends with its hashtags, and posting does not add them again. So the
         # description is put back together from the Hashtags box: the words, then one line of tags.
@@ -609,6 +619,13 @@ def save_post_text(job, clip, changes: dict):
             side.write_text(json.dumps({**json.loads(side.read_text(encoding="utf-8")), **text}, indent=1), encoding="utf-8")
     except (OSError, ValueError):
         pass
+
+
+def _liked() -> str:
+    try:
+        return hookbank.block()
+    except Exception:  # noqa: BLE001 - examples are a bonus, never a reason to fail
+        return ""
 
 
 def spoken_in(job, clip) -> str:
@@ -870,7 +887,7 @@ def render_one(job, clip, words):
         clip["soft"] = bool(got_h and need > 1080 and got_h < need / 2)     # e.g. a 720p video with a zoomed-in cam
         out = render.render_clip(src, d / "clips", clip["id"], local, near, job["width"], job["height"], extras=extras)
         clip.update(out, status="done", version=clip.get("version", 0) + 1, error=None)
-        post = {k: clip[k] for k in ("title", "description", "hashtags", "hook", "start", "end", "score")}
+        post = {k: clip.get(k) for k in ("title", "description", "hashtags", "search_tags", "pinned_comment", "hook", "start", "end", "score")}
         (d / "clips" / f"{clip['id']}.json").write_text(json.dumps(post, indent=1), encoding="utf-8")
         if clip["version"] == 1:
             clip.setdefault("made_at", time.time())
@@ -1485,7 +1502,7 @@ def _run_job(job):
         try:
             found, ai = brain.find_clips(bw, db[s0: s0 + int((b - a) / 16000) + 1], (b - a) / 16000, job["title"],
                                          job["uploader"], quota, int(o["min_len"]), int(o["max_len"]), notes.append,
-                                         game=game, force=bool(o.get("force")), focus=o.get("focus", ""), niche=niche,
+                                         game=game, force=bool(o.get("force")), focus=o.get("focus", ""), niche=niche, liked=_liked(),
                                          chat=(lambda s_, e_, sh=shift: chat.spike(s_ + sh, e_ + sh)) if chat else None)
         except brain.NoAI as e:
             if not job["clips"]:

@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from . import admin as admins
 from . import campaigns, discover
 from . import account, load, shortcut, updates
-from . import (accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, jobs, live, logs, media, niches, posting,
+from . import (accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, hookbank, jobs, live, logs, media, niches, posting,
                profiles, render, safe, templates, transcribe, usage, vault)
 
 from . import tools as _tools  # noqa: E402
@@ -2579,6 +2579,35 @@ def put_settings(body: dict = Body(...)):
     except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e))
     return accounts.public_settings()
+
+
+@app.get("/api/hooks")
+def hook_bank():
+    """Headings you approved, shown to the AI as examples of the style you like."""
+    return {"hooks": hookbank.listing()}
+
+
+@app.post("/api/hooks/remove")
+def hook_remove(body: dict = Body(...)):
+    if body.get("all"):
+        hookbank.clear()
+    elif not hookbank.remove(str(body.get("hook") or "")):
+        raise HTTPException(404, "That heading is not in the bank.")
+    return {"hooks": hookbank.listing()}
+
+
+@app.post("/api/clips/{jid}/{cid}/approval")
+def clip_approval(jid: str, cid: str, body: dict = Body(...)):
+    """Approve or skip a clip from the page, the same as the Telegram buttons."""
+    job, clip = _clip_or_404(jid, cid)
+    v = str(body.get("verdict") or "")
+    if v not in ("approved", "skipped"):
+        raise HTTPException(400, "Say approved or skipped.")
+    clip["approval"] = v
+    if v == "approved":
+        hookbank.add(clip.get("hook") or clip.get("title"), clip.get("score", 0), clip.get("category", ""), "approved")
+    jobs.save(job)
+    return jobs.public(job)
 
 
 @app.get("/api/accounts")

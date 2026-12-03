@@ -10,7 +10,7 @@ import json
 
 import sqlalchemy as sa
 
-from . import accounts, alerts, config, creators, ctx, db, handlemark, jobs, live, logs
+from . import accounts, alerts, config, creators, ctx, db, handlemark, jobs, live, logs, phoneapproval
 
 log = logs.get("posting")
 _lock = threading.RLock()
@@ -689,6 +689,8 @@ def start():
                 p.update(status="failed", error="The studio closed during this upload. Check the account, then retry.")
         _save()
     jobs.on_clip_ready.append(on_clip_ready)
+    jobs.on_clip_ready.append(phoneapproval.offer)
+    threading.Thread(target=phoneapproval.loop, daemon=True).start()
     threading.Thread(target=_run, daemon=True).start()
     threading.Thread(target=_stats, daemon=True).start()
     threading.Thread(target=_processing, daemon=True).start()
