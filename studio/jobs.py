@@ -12,7 +12,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import addons, ai, brain, config, creators, ctx, facecam, fetch_model, games, hookbank, hashtags, load, logs, media, quality, render, replaychat, roman, safe, templates, transcribe, usage
+from . import addons, ai, brain, config, creators, ctx, facecam, fetch_model, games, hookbank, hashtags, lessons, load, logs, media, quality, render, replaychat, roman, safe, templates, transcribe, usage
 
 log = logs.get("jobs")
 _step: dict = {}          # (video, clip) -> what that clip is doing right now, for the log when one is stopped
@@ -623,7 +623,7 @@ def save_post_text(job, clip, changes: dict):
 
 def _liked() -> str:
     try:
-        return hookbank.block()
+        return hookbank.block() + lessons.block()
     except Exception:  # noqa: BLE001 - examples are a bonus, never a reason to fail
         return ""
 

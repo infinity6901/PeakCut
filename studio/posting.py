@@ -10,7 +10,7 @@ import json
 
 import sqlalchemy as sa
 
-from . import accounts, alerts, config, creators, ctx, db, handlemark, jobs, live, logs, phoneapproval
+from . import accounts, alerts, config, creators, ctx, db, handlemark, jobs, lessons, live, logs, phoneapproval, replies
 
 log = logs.get("posting")
 _lock = threading.RLock()
@@ -503,6 +503,7 @@ def _stats():
             try:
                 with ctx.as_user(uid):
                     _stats_for([p for p in _mine() if p["status"] == "posted" and time.time() - p["posted_at"] < 14 * 86400])
+                    lessons.check([p for p in _mine() if p["status"] == "posted"])
             except Exception:  # noqa: BLE001
                 pass
         _save()
@@ -691,6 +692,7 @@ def start():
     jobs.on_clip_ready.append(on_clip_ready)
     jobs.on_clip_ready.append(phoneapproval.offer)
     threading.Thread(target=phoneapproval.loop, daemon=True).start()
+    threading.Thread(target=replies.loop, daemon=True).start()
     threading.Thread(target=_run, daemon=True).start()
     threading.Thread(target=_stats, daemon=True).start()
     threading.Thread(target=_processing, daemon=True).start()

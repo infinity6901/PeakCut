@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from . import admin as admins
 from . import campaigns, discover
 from . import account, load, shortcut, updates
-from . import (accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, hookbank, jobs, live, logs, media, niches, posting,
+from . import (accounts, addons, ai, alerts, auth, brain, config, creators, ctx, db, handlemark, hookbank, jobs, lessons, live, logs, media, niches, posting, replies,
                profiles, render, safe, templates, transcribe, usage, vault)
 
 from . import tools as _tools  # noqa: E402
@@ -2594,6 +2594,51 @@ def hook_remove(body: dict = Body(...)):
     elif not hookbank.remove(str(body.get("hook") or "")):
         raise HTTPException(404, "That heading is not in the bank.")
     return {"hooks": hookbank.listing()}
+
+
+@app.get("/api/audience")
+def audience():
+    """What earlier results taught (lessons) and the comment replies waiting for a yes."""
+    return {"lessons": lessons.listing(), "replies": replies.listing()}
+
+
+@app.post("/api/lessons/remove")
+def lesson_remove(body: dict = Body(...)):
+    if not lessons.remove(str(body.get("text") or "")):
+        raise HTTPException(404, "That lesson is not saved.")
+    return {"lessons": lessons.listing()}
+
+
+@app.post("/api/replies/run")
+def replies_run():
+    _throttle("replies:" + ctx.uid(), 6, 600, "Wait a few minutes before checking comments again.")
+    if not accounts.settings().get("replies_on"):
+        raise HTTPException(400, "Switch on reply drafts first.")
+    made = replies.run([p for p in posting._mine() if p["status"] == "posted"])
+    return {"made": made, "replies": replies.listing()}
+
+
+@app.put("/api/replies/{rid}")
+def reply_edit(rid: str, body: dict = Body(...)):
+    try:
+        replies.edit(rid, str(body.get("reply") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"replies": replies.listing()}
+
+
+@app.post("/api/replies/{rid}/{what}")
+def reply_act(rid: str, what: str):
+    if what not in ("post", "discard"):
+        raise HTTPException(404)
+    _throttle("replypost:" + ctx.uid(), 40, 600, "That's a lot of replies in a short time. Wait a few minutes.")
+    try:
+        (replies.post if what == "post" else replies.discard)(rid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(502, str(e)[:200])
+    return {"replies": replies.listing()}
 
 
 @app.post("/api/clips/{jid}/{cid}/approval")
