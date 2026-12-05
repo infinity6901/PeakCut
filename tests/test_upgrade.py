@@ -258,7 +258,10 @@ finally:
 # ---------------------------------------------------------------- nothing was deleted
 after = {str(p.relative_to(data)) for p in data.rglob("*") if p.is_file()}
 gone = sorted(set(before) - after)
-check("no file of theirs was deleted (the whole video, clips, settings, accounts, posts, logs)", gone, [])
+# the waiting posts moved into the database: their old file is kept under a new name, nothing is deleted
+check("no file of theirs was deleted (the whole video, clips, settings, accounts, posts, logs)", [g for g in gone if g != "posts.json"], [])
+check("...and posts.json is kept as posts.json.moved once its posts are in the database",
+      ("posts.json" in gone, (data / "posts.json.moved").is_file()), (True, True))
 con = sqlite3.connect(str(data / "peakcut.db"))
 counts = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("users", "email_ok", "usage", "notices", "feedback")}
 tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -270,6 +273,8 @@ check("the old tables are all still there, and new ones were added beside them",
 ai_key = json.loads((data / "ai.json").read_text(encoding="utf-8"))["key"]
 check("the AI key is now locked in its file, not plain text", (ai_key.startswith("enc:v1:"), "sk-old-test-key" in ai_key), (True, False))
 tok = json.loads((udir / "accounts" / "accounts.json").read_text(encoding="utf-8"))[0]["refresh_token"]
+con = sqlite3.connect(str(data / "peakcut.db")); kept = con.execute("SELECT COUNT(*) FROM posts").fetchone()[0]; con.close()
+check("the waiting post is in the database", kept, 1)
 check("the connected account's token is locked too", (tok.startswith("enc:v1:"), "old-refresh-token" in tok), (True, False))
 check("the whole video is kept (nothing is tidied away unless switched on)", src.is_file())
 

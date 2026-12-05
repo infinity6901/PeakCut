@@ -241,6 +241,12 @@ LISTEN = env("PEAKCUT_LISTEN", "1") == "1"
 # machine draws the same ones. An emoji missing from it is drawn from the machine's emoji font.
 EMOJI_DIR = env("PEAKCUT_EMOJI_DIR", "") or str(ROOT / "studio" / "emoji")
 
+# Posting: how many clips may be uploading at once (never two to the same account), how many tries a post gets, and how
+# long to wait after each failed one (seconds; the last value is used for every try after those).
+POST_WORKERS = max(1, int(env("PEAKCUT_POST_WORKERS") or "16"))
+POST_TRIES = max(1, int(env("PEAKCUT_POST_TRIES") or "5"))
+POST_BACKOFF = (120, 600, 2700, 10800)
+
 
 def ai_key() -> str:
     return _secret("PEAKCUT_AI_KEY", "PEAKCUT_AI_KEY_FILE", r"\S{8,}")
