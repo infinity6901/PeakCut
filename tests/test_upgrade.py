@@ -266,8 +266,11 @@ con.close()
 check("no database row was lost", counts, lambda c: c["users"] == 1 and c["email_ok"] == 1 and c["usage"] >= 1 and c["notices"] >= 1 and c["feedback"] == 1)
 check("the old tables are all still there, and new ones were added beside them", (sorted({"users", "sessions", "usage", "email_ok", "email_tokens",
       "feedback", "notices", "admin_log"} - tables), len(tables) >= 8), ([], True))
-check("the AI settings file is unchanged", json.loads((data / "ai.json").read_text(encoding="utf-8"))["key"], "sk-old-test-key-1234567890")
-check("the connected account is unchanged", json.loads((udir / "accounts" / "accounts.json").read_text(encoding="utf-8"))[0]["refresh_token"], "old-refresh-token")
+# secrets saved as plain text by the old version are now locked in their files (the app still opens them: checked above)
+ai_key = json.loads((data / "ai.json").read_text(encoding="utf-8"))["key"]
+check("the AI key is now locked in its file, not plain text", (ai_key.startswith("enc:v1:"), "sk-old-test-key" in ai_key), (True, False))
+tok = json.loads((udir / "accounts" / "accounts.json").read_text(encoding="utf-8"))[0]["refresh_token"]
+check("the connected account's token is locked too", (tok.startswith("enc:v1:"), "old-refresh-token" in tok), (True, False))
 check("the whole video is kept (nothing is tidied away unless switched on)", src.is_file())
 
 if fails:

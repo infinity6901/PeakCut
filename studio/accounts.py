@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 import httpx
 
-from . import config, ctx
+from . import config, ctx, vault
 
 _lock = threading.RLock()
 _states: dict = {}   # one-time values for the connect redirects: state -> (user id, when, platform)
@@ -42,25 +42,62 @@ def _dir() -> Path:
     return d
 
 
+# Which fields of each file are secrets. They are kept locked in the file (studio/vault.py) and open only in memory.
+_SEALED = {"accounts.json": ("access_token", "refresh_token", "token"), "settings.json": SECRET_KEYS}
+
+
+def _lock_fields(name, data, how):
+    """A copy of `data` with this file's secret fields passed through `how` (vault.seal or vault.unseal)."""
+    fields = _SEALED.get(name)
+    if not fields:
+        return data
+    one = lambda d: {k: (how(v) if k in fields and isinstance(v, str) else v) for k, v in d.items()} if isinstance(d, dict) else d  # noqa: E731
+    return [one(x) for x in data] if isinstance(data, list) else one(data)
+
+
 def _read(name, default):
     f = _dir() / name
     if not f.exists():
         return default
     try:
-        return json.loads(f.read_text(encoding="utf-8"))
+        return _lock_fields(name, json.loads(f.read_text(encoding="utf-8")), vault.unseal)
     except ValueError:
         return default
+
+
+def _replace_locked(f: Path, locked) -> None:
+    tmp = f.with_name(f.name + ".tmp")
+    vault.write_private(tmp, json.dumps(locked, indent=1))
+    tmp.replace(f)
+
+
+def seal_existing() -> int:
+    """Lock the secrets an older version saved as plain text (posting tokens, the Discord and Telegram settings, the
+    platform apps' secrets). Done once at start; running it again changes nothing. Returns how many files it changed."""
+    changed = 0
+    with _lock:
+        files = [(f, lambda raw, n=f.name: _lock_fields(n, raw, vault.seal)) for u in config.USERS_DIR.glob("*/accounts")
+                 for f in (u / "accounts.json", u / "settings.json") if f.is_file()]
+        if _apps_file().is_file():
+            files.append((_apps_file(), lambda raw: _lock_apps(raw) if isinstance(raw, dict) else raw))
+        for f, lock in files:
+            try:
+                raw = json.loads(f.read_text(encoding="utf-8"))
+                locked = lock(raw)
+                if locked != raw:
+                    _replace_locked(f, locked)
+                    changed += 1
+            except (OSError, ValueError):
+                continue                    # an unreadable file is left exactly as it is
+        _apps_seen["at"] = None
+    return changed
 
 
 def _write(name, data):
     with _lock:
         d = _dir()
         tmp = d / (name + ".tmp")
-        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-        try:
-            tmp.chmod(0o600)                 # these hold posting tokens: readable by the app only
-        except OSError:
-            pass
+        vault.write_private(tmp, json.dumps(_lock_fields(name, data, vault.seal), indent=1))   # these hold posting tokens
         tmp.replace(d / name)
         if name == "settings.json":
             _settings_mem[ctx.uid()] = {**SETTING_DEFAULTS, **data}
@@ -91,8 +128,17 @@ def _apps_saved() -> dict:
             data = json.loads(f.read_text(encoding="utf-8")) if at else {}
         except (OSError, ValueError):
             data = {}
-        _apps_seen.update(at=at, data=data if isinstance(data, dict) else {})
+        data = data if isinstance(data, dict) else {}
+        for v in data.values():
+            if isinstance(v, dict) and isinstance(v.get("secret"), str):
+                v["secret"] = vault.unseal(v["secret"])      # locked in the file, open only in memory
+        _apps_seen.update(at=at, data=data)
     return _apps_seen["data"]
+
+
+def _lock_apps(data: dict) -> dict:
+    return {k: ({**v, "secret": vault.seal(v["secret"])} if isinstance(v, dict) and isinstance(v.get("secret"), str) else v)
+            for k, v in data.items()}
 
 
 def app_keys(name: str) -> tuple:
@@ -165,11 +211,7 @@ def save_app(platform: str, cid: str, secret: str, config_id=None, opened=None) 
         data[name] = {"id": cid, "secret": secret, "open": bool(opened) if opened is not None else was_open,
                       **({"config": cfg} if cfg and platform == "instagram" else {})}
         tmp = _apps_file().with_suffix(".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        try:
-            tmp.chmod(0o600)
-        except OSError:
-            pass
+        vault.write_private(tmp, json.dumps(_lock_apps(data)))
         tmp.replace(_apps_file())
         _apps_seen["at"] = None
     return apps_public()

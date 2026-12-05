@@ -116,7 +116,8 @@ def main() -> int:
                 ("the app icon and the updated message", ["tests/test_app_icon.py"]),
                 ("no working AI key, no clipping", ["tests/test_need_key.py"]),
                 ("models on this machine that think first; downloads retry a locked file", ["tests/test_local_models.py"]),
-                ("clip timestamps stay in order before ffmpeg runs", ["tests/test_clip_timestamps.py"])]
+                ("clip timestamps stay in order before ffmpeg runs", ["tests/test_clip_timestamps.py"]),
+                ("secrets kept locked in their files", ["tests/test_vault.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")

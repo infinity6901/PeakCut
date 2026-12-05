@@ -158,6 +158,10 @@ Everything is set through environment variables, normally in a `.env` file next 
 
 `.env`, the `secrets/` folder and all user data are ignored by git. Keep keys there, never in the code.
 
+Saved AI keys and account tokens are locked in their files. PeakCut makes its own lock key in `data/secret.key` (or
+use `PEAKCUT_SECRET_KEY`): keep it with your backups. **If you change or lose that key later, the saved keys can no
+longer be read** and have to be entered again.
+
 ## Admins
 
 This only matters with accounts switched on (`PEAKCUT_ACCOUNTS=1`); without them you are the owner and can do

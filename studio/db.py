@@ -112,6 +112,15 @@ admin_log = sa.Table(                                                         # 
 )
 
 
+rate_hits = sa.Table(                                                         # sign-in and sign-up attempts, kept across restarts
+    "rate_hits", meta,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("key", sa.String(200), nullable=False),
+    sa.Column("t", sa.Float, nullable=False),
+    sa.Index("rate_hits_key_t", "key", "t"),
+)
+
+
 def init():
     meta.create_all(engine)
 
