@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from . import admin as admins
 from . import campaigns, discover, rising
 from . import account, load, shortcut, updates
-from . import (accounts, ai, alerts, auth, brain, config, creators, ctx, db, jobs, live, media, posting,
+from . import (accounts, ai, alerts, auth, brain, config, creators, ctx, db, jobs, live, logs, media, posting,
                profiles, render, safe, templates, transcribe, usage, vault)
 
 from . import tools as _tools  # noqa: E402
@@ -86,6 +86,7 @@ def whats_new_page():
 
 @app.on_event("startup")
 def _startup():
+    logs.setup()
     db.init()
     if config.RELEASE_NOTICE:
         threading.Thread(target=_tell_release, daemon=True).start()
